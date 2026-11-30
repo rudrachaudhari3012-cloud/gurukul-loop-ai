@@ -1528,14 +1528,40 @@ if page == T["learning"]:
     st.markdown("""
     <style>
     .ld-hero {
-        background: radial-gradient(circle at 85% 15%,rgba(34,211,238,.18),transparent 34%),
-                    linear-gradient(115deg,#e5f2ff,#e9e9ff 55%,#f1f8ff);
-        border:1px solid #b8d9f5; border-radius:22px; padding:28px 30px;
-        margin:4px 0 22px; box-shadow:0 10px 28px rgba(52,95,160,.12);
-    }
-    .ld-hero h1 {color:#17345c !important;font-size:clamp(26px,3vw,38px);font-weight:850;margin:8px 0;}
-    .ld-hero p {color:#345779 !important;margin:4px 0;}
-    .ld-kicker {color:#087eaa;font-size:11px;letter-spacing:2.5px;font-weight:800;}
+    background: linear-gradient(
+        135deg,
+        #0b1630 0%,
+        #10284a 50%,
+        #14385d 100%
+    );
+
+    border: 1px solid rgba(49,185,213,0.35);
+    border-radius: 22px;
+    padding: 28px 30px;
+    margin: 4px 0 22px;
+
+    box-shadow:
+        0 8px 25px rgba(0,0,0,.25),
+        0 0 20px rgba(49,185,213,.10);
+
+    color: #eaf6ff;
+}
+
+.ld-hero h1 {
+    color:#eaf6ff !important;
+    text-shadow:0 0 10px rgba(255,255,255,.15);
+}
+
+.ld-hero p {
+    color:#b9d9ee !important;
+}
+
+.ld-kicker {
+    color:#31b9d5 !important;
+    font-size:11px;
+    letter-spacing:2.5px;
+    font-weight:800;
+}
     .ld-panel {background:linear-gradient(135deg,#101e36 0%,#172b49 55%,#123c55 100%);border:1px solid #2879a5;border-radius:18px;padding:20px;margin:8px 0 16px;color:#edf7ff;box-shadow:0 8px 24px rgba(0,0,0,.18);}
     .ld-panel h3 {color:#e8f7ff !important;}
     .ld-panel p {color:#b9d9ee !important;}
