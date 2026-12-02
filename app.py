@@ -7,7 +7,7 @@ import hashlib
 import secrets
 import io
 import os
-from ai_coach import create_ai_chat
+from ai_coach import create_ai_chat, generate_ai_quiz
 import base64
 from pathlib import Path
 import base64
@@ -31,7 +31,6 @@ except ImportError:
 
 APP_TITLE = "AB SCHOOL LOOP AI"
 DB_PATH = "ab_school_loop_ai.db"
-
 # =====================================================
 # SUPABASE CONNECTION
 # =====================================================
@@ -42,15 +41,18 @@ def get_supabase_client():
         url = st.secrets["SUPABASE_URL"]
         key = st.secrets["SUPABASE_SERVICE_ROLE_KEY"]
 
-        if not url or not key:
-            raise ValueError("Supabase URL or Secret Key is empty.")
-
-        client = create_client(url, key)
-        return client
+        return create_client(url, key)
 
     except Exception as e:
-        st.error(f"Supabase Connection Error: {type(e).__name__}: {e}")
+        st.warning("Supabase cloud storage is not configured. Mind Power reports will use local SQLite storage until SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are added to Streamlit Secrets.")
         return None
+
+st.set_page_config(
+    page_title=APP_TITLE,
+    page_icon="🎓",
+    layout="wide",
+    initial_sidebar_state="expanded"
+) 
 
 # ==========================================
 # AB SCHOOL LOOP AI - PREMIUM CLEAR THEME
@@ -361,6 +363,17 @@ def init_db():
         )
         """)
         conn.execute("""
+        CREATE TABLE IF NOT EXISTS quiz_question_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            subject TEXT NOT NULL,
+            topic TEXT NOT NULL,
+            question TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(user_id) REFERENCES users(id)
+        )
+        """)
+        conn.execute("""
         CREATE TABLE IF NOT EXISTS reflections (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL,
@@ -460,6 +473,25 @@ def save_result(user_id, subject, topic, score, total):
             datetime.now().isoformat(timespec="seconds")
         ))
         
+def get_recent_quiz_questions(user_id, subject, limit=50):
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT question FROM quiz_question_history WHERE user_id=? AND subject=? ORDER BY id DESC LIMIT ?",
+            (user_id, subject, limit)
+        ).fetchall()
+    return [row["question"] for row in rows]
+
+
+def save_quiz_questions(user_id, subject, topic, questions):
+    now = datetime.now().isoformat(timespec="seconds")
+    with db() as conn:
+        conn.executemany(
+            "INSERT INTO quiz_question_history(user_id,subject,topic,question,created_at) VALUES(?,?,?,?,?)",
+            [(user_id, subject, topic, q.get("question", ""), now)
+             for q in questions if q.get("question")]
+        )
+
+
 def save_reflection(user_id, answer):
     with db() as conn:
         conn.execute("""
@@ -1740,125 +1772,157 @@ elif page == T["quiz"]:
         '<div class="section-title">AI Quiz Generator</div>',
         unsafe_allow_html=True
     )
+    st.caption("Personalized practice based on your class, subject and study content.")
 
-    st.caption(
-        "Selects questions from the built-in question bank."
-    )
+    student_class = str(user.get("grade") or "").strip()
+    class_subjects = {
+        "Class 9": ["Mathematics", "Science", "Social Science", "English", "Gujarati", "Hindi"],
+        "Class 10": ["Mathematics", "Science", "Social Science", "English", "Gujarati", "Hindi"],
+        "Class 11": ["Physics", "Chemistry", "Mathematics", "Biology", "Accountancy", "Business Studies", "Economics", "English", "Gujarati"],
+        "Class 12": ["Physics", "Chemistry", "Mathematics", "Biology", "Accountancy", "Business Studies", "Economics", "English", "Gujarati"]
+    }
+    allowed_subjects = class_subjects.get(student_class, [])
 
-    s1, s2 = st.columns(2)
+    if user.get("role") != "Student":
+        st.info("The personalized student quiz is available from a student account.")
+    elif not allowed_subjects:
+        st.warning("Your class is not set in your profile. Please contact your teacher to update your class.")
+    else:
+        st.markdown(f"**Logged-in student class:** {student_class}")
+        with st.form("advanced_ai_quiz_setup"):
+            subject = st.selectbox("Subject", allowed_subjects, key="ai_quiz_subject")
+            topic_title = st.text_input("Topic / Chapter", placeholder="e.g. Chemical Bonding")
+            study_content = st.text_area(
+                "Write or paste your topic information / notes",
+                placeholder="Paste textbook notes, definitions, concepts, formulas or chapter content here...",
+                height=190,
+                help="The system uses this content to decide how many questions to create and to keep questions relevant."
+            )
+            make_quiz = st.form_submit_button("⚡ Generate My Quiz", type="primary", use_container_width=True)
 
-    with s1:
-        subject = st.selectbox(
-            "Subject", list(QUIZ_BANK.keys())
-        )
+        if make_quiz:
+            if not topic_title.strip() or len(study_content.strip()) < 80:
+                st.warning("Please enter a topic and at least a few meaningful sentences of study content so the quiz can be accurate.")
+            else:
+                try:
+                    try:
+                        quiz_api_key = st.secrets["GEMINI_API_KEY"]
+                    except Exception:
+                        quiz_api_key = os.getenv("GEMINI_API_KEY")
+                    if not quiz_api_key:
+                        raise ValueError("Quiz service is not configured. Add GEMINI_API_KEY to Streamlit Secrets.")
 
-    with s2:
-        topic = st.selectbox(
-            "Topic", list(QUIZ_BANK[subject].keys())
-        )
+                    history = get_recent_quiz_questions(user["id"], subject, 50)
+                    own_results = get_user_results(user["id"])
+                    subject_results = [r for r in own_results if r["subject"] == subject]
+                    performance = {}
+                    if subject_results:
+                        performance = {
+                            "recent_average_percent": round(sum((r["score"] / max(r["total"], 1)) * 100 for r in subject_results[:5]) / min(len(subject_results), 5), 1),
+                            "recent_attempts": len(subject_results[:5]),
+                            "instruction": "Use more foundational questions if recent average is below 50; balanced practice from 50 to 79; more reasoning and challenging questions at 80 or above."
+                        }
 
-    if st.button(
-        "⚡ Generate Quiz",
-        type="primary"
-    ):
-        st.session_state.active_quiz = {
-            "subject": subject,
-            "topic": topic,
-            "questions": QUIZ_BANK[subject][topic]
-        }
+                    with st.spinner("Creating a fresh quiz from your study content..."):
+                        generated = generate_ai_quiz(
+                            quiz_api_key, student_class, subject, topic_title.strip(),
+                            study_content.strip(), history, performance
+                        )
+                    questions = generated["questions"]
+                    save_quiz_questions(user["id"], subject, topic_title.strip(), questions)
+                    st.session_state.active_quiz = {
+                        "owner_id": user["id"],
+                        "subject": subject,
+                        "topic": topic_title.strip(),
+                        "language": generated.get("language", "Auto-detected"),
+                        "questions": questions
+                    }
+                    st.session_state.pop("last_quiz_review", None)
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Quiz could not be generated: {exc}")
 
     quiz = st.session_state.get("active_quiz")
-
-    if quiz:
-
-        st.markdown(
-            f"### {quiz['subject']} · {quiz['topic']}"
-        )
+    if quiz and quiz.get("owner_id") == user["id"]:
+        st.divider()
+        st.markdown(f"### {quiz['subject']} · {quiz['topic']}")
+        st.caption(f"{len(quiz['questions'])} questions · Language: {quiz.get('language', 'Automatically detected')} · Difficulty is automatically balanced")
 
         with st.form("quiz_attempt_form"):
-
             answers = []
-
             for i, item in enumerate(quiz["questions"]):
-
-                question, options, correct, explanation = item
-
-                st.markdown(
-                    f"**Q{i+1}. {question}**"
-                )
-
-                answers.append(
-                    st.radio(
-                        "Choose your answer",
-                        options,
-                        key=f"quiz_{quiz['subject']}_{quiz['topic']}_{i}",
-                        index=None
+                st.markdown(f"**Q{i+1}. {item['question']}**")
+                st.caption(f"{item.get('difficulty', 'Medium')} · {item.get('concept', quiz['topic'])}")
+                if item["type"] == "multiple_select":
+                    selected = st.multiselect(
+                        "Select all correct options", item["options"],
+                        key=f"quiz_{quiz['owner_id']}_{i}_{hash(quiz['topic'])}"
                     )
-                )
+                    answers.append(selected)
+                else:
+                    answers.append(st.radio(
+                        "Choose one answer", item["options"],
+                        key=f"quiz_{quiz['owner_id']}_{i}_{hash(quiz['topic'])}",
+                        index=None
+                    ))
 
-            submitted = st.form_submit_button(
-                "Submit Answers",
-                type="primary",
-                use_container_width=True
-            )
+            submitted = st.form_submit_button("Submit Quiz", type="primary", use_container_width=True)
 
         if submitted:
-
-            if any(a is None for a in answers):
-
-                st.warning(
-                    "Please answer every question."
-                )
-
+            unanswered = []
+            for i, (answer, item) in enumerate(zip(answers, quiz["questions"])):
+                if answer is None or answer == []:
+                    unanswered.append(i + 1)
+            if unanswered:
+                st.warning("Please answer every question before submitting. Missing: " + ", ".join(map(str, unanswered)))
             else:
+                correct_count = 0
+                review = []
+                for answer, item in zip(answers, quiz["questions"]):
+                    correct_options = [item["options"][idx] for idx in item["correct_answers"]]
+                    if item["type"] == "multiple_select":
+                        is_correct = set(answer) == set(correct_options)
+                        your_answer = ", ".join(answer)
+                    else:
+                        your_answer = answer
+                        is_correct = answer == correct_options[0]
+                    correct_count += int(is_correct)
+                    review.append({
+                        "question": item["question"],
+                        "your_answer": your_answer,
+                        "correct_answer": ", ".join(correct_options),
+                        "explanation": item["explanation"],
+                        "is_correct": is_correct,
+                        "difficulty": item.get("difficulty", "Medium"),
+                        "concept": item.get("concept", quiz["topic"])
+                    })
 
-                correct_count = sum(
-                    1 for a, q in zip(
-                        answers, quiz["questions"]
-                    )
-                    if a == q[1][q[2]]
-                )
-
-                save_result(
-                    user["id"],
-                    quiz["subject"],
-                    quiz["topic"],
-                    correct_count,
-                    len(answers)
-                )
-
-                st.session_state.last_quiz_review = [
-                    (q[0], a, q[1][q[2]], q[3])
-                    for a, q in zip(
-                        answers, quiz["questions"]
-                    )
-                ]
-
+                save_result(user["id"], quiz["subject"], quiz["topic"], correct_count, len(answers))
+                st.session_state.last_quiz_review = review
+                st.session_state.last_quiz_score = {"score": correct_count, "total": len(answers), "subject": quiz["subject"], "topic": quiz["topic"]}
                 st.session_state.pop("active_quiz", None)
-
-                st.success(
-                    f"Score: {correct_count}/{len(answers)} "
-                    f"({round(correct_count/len(answers)*100)}%)"
-                )
-
                 st.rerun()
 
     if st.session_state.get("last_quiz_review"):
+        result = st.session_state.get("last_quiz_score", {})
+        score = result.get("score", 0)
+        total = result.get("total", len(st.session_state.last_quiz_review))
+        st.divider()
+        st.markdown("## Quiz Result & Detailed Answer Key")
+        st.success(f"Score: {score}/{total} ({round(score / max(total, 1) * 100)}%)")
+        st.progress(score / max(total, 1))
+        for i, item in enumerate(st.session_state.last_quiz_review):
+            with st.expander(f"Q{i+1}. {item['question']} — {'Correct' if item['is_correct'] else 'Review this answer'}", expanded=not item["is_correct"]):
+                st.write(f"**Your answer:** {item['your_answer']}")
+                st.write(f"**Correct answer:** {item['correct_answer']}")
+                st.write(f"**Difficulty:** {item['difficulty']} · **Concept:** {item['concept']}")
+                st.markdown("**Detailed solution**")
+                st.write(item["explanation"])
 
-        with st.expander(
-            "Review Latest Answers",
-            expanded=True
-        ):
-
-            for q, a, correct, why in (
-                st.session_state.last_quiz_review
-            ):
-                st.markdown(f"**{q}**")
-                st.write(
-                    f"Your answer: {a} · Correct: {correct}"
-                )
-                st.caption(why)
-
+        if score < total:
+            st.info("Review the explanations above and practise the concepts where you lost marks.")
+        else:
+            st.success("Excellent work! You answered every question correctly.")
 
 
 # =====================================================
