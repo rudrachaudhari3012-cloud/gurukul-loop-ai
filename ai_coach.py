@@ -159,6 +159,7 @@ Keep every question and explanation appropriate for school students.
 """
 
 
+
 # ============================================================
 # GEMINI CLIENT
 # ============================================================
@@ -176,8 +177,9 @@ def _get_client(api_key=None):
             "Add it to Streamlit Secrets."
         )
 
-    return genai.Client(api_key=key)
+    key = key.strip()
 
+    return genai.Client(api_key=key)
 
 # ============================================================
 # SAFE JSON EXTRACTION
