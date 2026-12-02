@@ -14,8 +14,9 @@ languages the student uses. Keep all responses suitable for school students.
 
 QUIZ_SYSTEM_PROMPT = """
 You are the private assessment engine inside AB SCHOOL LOOP AI.
-Create accurate, curriculum-appropriate quizzes using ONLY the student's class,
-subject, topic and supplied learning content. Never claim unsupported facts.
+Create accurate, curriculum-appropriate quizzes using the student's class, subject,
+chapter and selected topic. When student notes are not supplied, use established
+NCERT textbook knowledge for the specified class and topic. Never claim unsupported facts.
 Match the language of the supplied topic/content. If it mixes languages, use the
 main language; preserve important scientific/mathematical terms where useful.
 
@@ -90,8 +91,7 @@ def generate_ai_quiz(api_key, student_class, subject, topic, content,
 STUDENT CLASS: {student_class}
 SUBJECT: {subject}
 TOPIC TITLE: {topic}
-STUDY CONTENT PROVIDED BY STUDENT:
-{content}
+NCERT STUDY CONTEXT (no student notes are required):\n{content}
 
 PREVIOUS PERFORMANCE (use only to tune difficulty):
 {json.dumps(previous_performance, ensure_ascii=False)}
@@ -99,8 +99,7 @@ PREVIOUS PERFORMANCE (use only to tune difficulty):
 RECENT QUESTIONS TO AVOID REPEATING:
 {json.dumps(previous_questions[-50:], ensure_ascii=False)}
 
-Create a fresh quiz now. Return JSON only. The question count must reflect the
-actual content length and concept coverage, not a fixed count.
+Create a fresh quiz now. Return JSON only. Use 10 questions for a focused topic, 15 for a broad topic, and 20 or more only when the selected chapter/topic genuinely supports that many distinct questions.
 """
     response = client.models.generate_content(
         model="gemini-2.5-flash",
@@ -155,3 +154,56 @@ actual content length and concept coverage, not a fixed count.
         )
     data["questions"] = cleaned
     return data
+
+
+def _generate_curriculum_list(prompt, api_key=None, field_name="items"):
+    """Return a validated list from Gemini for the NCERT navigation menus."""
+    client = _get_client(api_key)
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt,
+        config={
+            "temperature": 0.15,
+            "response_mime_type": "application/json"
+        }
+    )
+    raw = (response.text or "").strip()
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
+    data = json.loads(raw)
+    values = data.get(field_name, []) if isinstance(data, dict) else []
+    if not isinstance(values, list):
+        return []
+    cleaned = []
+    seen = set()
+    for value in values:
+        if isinstance(value, str):
+            item = value.strip()
+        elif isinstance(value, dict):
+            item = str(value.get("title", "")).strip()
+        else:
+            continue
+        if item and item.casefold() not in seen:
+            cleaned.append(item)
+            seen.add(item.casefold())
+    return cleaned
+
+
+def generate_ncert_chapters(student_class, subject, api_key=None, edition="2025-26"):
+    """Load the chapter titles for the selected NCERT class and subject."""
+    prompt = f"""Return JSON only in this format: {{\"chapters\":[\"Chapter title\"]}}.
+List the actual chapter titles in the NCERT textbook used for the {edition} academic session for {student_class}, subject {subject}.
+Use the NCERT rationalised/updated textbook contents applicable to that session, not a coaching syllabus or a different class edition.
+Preserve the official chapter titles and order. Do not add topics, explanations, page numbers, or chapter numbers unless they are part of the title.
+If the exact textbook edition or subject cannot be identified confidently, return {{\"chapters\":[]}} rather than guessing.
+"""
+    return _generate_curriculum_list(prompt, api_key, "chapters")
+
+
+def generate_ncert_topics(student_class, subject, chapter, api_key=None, edition="2025-26"):
+    """Load the main teachable topics/sections inside one NCERT chapter."""
+    prompt = f"""Return JSON only in this format: {{\"topics\":[\"Topic title\"]}}.
+For the NCERT {edition} textbook for {student_class}, subject {subject}, chapter {chapter}, list the important topic/section headings in the chapter's natural teaching order.
+Use only topics that belong to this chapter. Keep titles short and suitable for a student dropdown. Do not invent subtopics from another edition or another chapter.
+If the chapter cannot be identified confidently, return {{\"topics\":[]}} rather than guessing.
+"""
+    return _generate_curriculum_list(prompt, api_key, "topics")
