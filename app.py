@@ -1824,10 +1824,23 @@ elif page == T["quiz"]:
         st.warning("Your class is not set in your profile. Please ask your teacher to update your class.")
     else:
         try:
-            try:
-                quiz_api_key = st.secrets["GEMINI_API_KEY"]
-            except Exception:
-                quiz_api_key = os.getenv("GEMINI_API_KEY")
+            
+            
+try:
+    quiz_api_key = st.secrets.get("GEMINI_API_KEY", "")
+except Exception:
+    quiz_api_key = ""
+
+if not quiz_api_key:
+    quiz_api_key = os.getenv("GEMINI_API_KEY", "")
+
+quiz_api_key = (quiz_api_key or "").strip()
+
+if not quiz_api_key:
+    raise ValueError(
+        "GEMINI_API_KEY is missing. Check Streamlit Secrets."
+    )
+
             if not quiz_api_key:
                 raise ValueError("Quiz service is not configured. Add GEMINI_API_KEY to Streamlit Secrets.")
 
