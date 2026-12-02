@@ -1,3 +1,4 @@
+
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -38,12 +39,12 @@ DB_PATH = "ab_school_loop_ai.db"
 def get_supabase_client():
     try:
         url = st.secrets["SUPABASE_URL"]
-        key = st.secrets["SUPABASE_PUBLISHABLE_KEY"]
+        key = st.secrets["SUPABASE_SERVICE_ROLE_KEY"]
 
         return create_client(url, key)
 
     except Exception as e:
-        st.error(f"Supabase connection setup error: {e}")
+        st.warning("Supabase cloud storage is not configured. Mind Power reports will use local SQLite storage until SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are added to Streamlit Secrets.")
         return None
 
 st.set_page_config(
@@ -999,7 +1000,7 @@ if page == T["health"]:
 # MIND POWER DASHBOARD
 # =====================================================
 if page == T["mind"]:
-    render_mind_power()
+    render_mind_power(user, get_supabase_client())
 
 
 # =====================================================
@@ -1243,7 +1244,7 @@ if page == T["overview"]:
         STUDENT GROWTH · SMART LEARNING · MIND POWER
     </p>
     <div class="hero-art">
-        <img src="data:image/png;base64,{logo_base64}" style="width:280px; height:auto; border-radius:155px;">
+        <img src="data:image/png;base64,{logo_base64}" style="width:280px; height:auto; border-radius:20px;">
     </div>
 </div>
 """, unsafe_allow_html=True)
@@ -1528,40 +1529,14 @@ if page == T["learning"]:
     st.markdown("""
     <style>
     .ld-hero {
-    background: linear-gradient(
-        135deg,
-        #0b1630 0%,
-        #10284a 50%,
-        #14385d 100%
-    );
-
-    border: 1px solid rgba(49,185,213,0.35);
-    border-radius: 22px;
-    padding: 28px 30px;
-    margin: 4px 0 22px;
-
-    box-shadow:
-        0 8px 25px rgba(0,0,0,.25),
-        0 0 20px rgba(49,185,213,.10);
-
-    color: #eaf6ff;
-}
-
-.ld-hero h1 {
-    color:#eaf6ff !important;
-    text-shadow:0 0 10px rgba(255,255,255,.15);
-}
-
-.ld-hero p {
-    color:#b9d9ee !important;
-}
-
-.ld-kicker {
-    color:#31b9d5 !important;
-    font-size:11px;
-    letter-spacing:2.5px;
-    font-weight:800;
-}
+        background: radial-gradient(circle at 85% 15%,rgba(34,211,238,.18),transparent 34%),
+                    linear-gradient(115deg,#e5f2ff,#e9e9ff 55%,#f1f8ff);
+        border:1px solid #b8d9f5; border-radius:22px; padding:28px 30px;
+        margin:4px 0 22px; box-shadow:0 10px 28px rgba(52,95,160,.12);
+    }
+    .ld-hero h1 {color:#17345c !important;font-size:clamp(26px,3vw,38px);font-weight:850;margin:8px 0;}
+    .ld-hero p {color:#345779 !important;margin:4px 0;}
+    .ld-kicker {color:#087eaa;font-size:11px;letter-spacing:2.5px;font-weight:800;}
     .ld-panel {background:linear-gradient(135deg,#101e36 0%,#172b49 55%,#123c55 100%);border:1px solid #2879a5;border-radius:18px;padding:20px;margin:8px 0 16px;color:#edf7ff;box-shadow:0 8px 24px rgba(0,0,0,.18);}
     .ld-panel h3 {color:#e8f7ff !important;}
     .ld-panel p {color:#b9d9ee !important;}
