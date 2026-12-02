@@ -31,6 +31,7 @@ except ImportError:
 
 APP_TITLE = "AB SCHOOL LOOP AI"
 DB_PATH = "ab_school_loop_ai.db"
+
 # =====================================================
 # SUPABASE CONNECTION
 # =====================================================
@@ -41,18 +42,15 @@ def get_supabase_client():
         url = st.secrets["SUPABASE_URL"]
         key = st.secrets["SUPABASE_SERVICE_ROLE_KEY"]
 
-        return create_client(url, key)
+        if not url or not key:
+            raise ValueError("Supabase URL or Secret Key is empty.")
+
+        client = create_client(url, key)
+        return client
 
     except Exception as e:
-        st.warning("Supabase cloud storage is not configured. Mind Power reports will use local SQLite storage until SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are added to Streamlit Secrets.")
+        st.error(f"Supabase Connection Error: {type(e).__name__}: {e}")
         return None
-
-st.set_page_config(
-    page_title=APP_TITLE,
-    page_icon="🎓",
-    layout="wide",
-    initial_sidebar_state="expanded"
-) 
 
 # ==========================================
 # AB SCHOOL LOOP AI - PREMIUM CLEAR THEME
