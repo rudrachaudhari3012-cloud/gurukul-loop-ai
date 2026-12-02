@@ -14,93 +14,73 @@ import io
 from datetime import datetime
 import numpy as np
 
-st.set_page_config(page_title="MIND POWER GAMING", page_icon="🧠", layout="wide")
+
 
 DB_FILE = "mind_power.db"
-GAMES = [
-    "WORD MEMORY GAME",
-    "COLOUR STRATEGY GAME",
-    "3D BRAIN ROTATOR",
-    "DETECTIVE MIND",
-    "MATH NINJA",
-]
+GAMES = ["WORD MEMORY GAME", "COLOUR STRATEGY GAME", "3D BRAIN ROTATOR", "DETECTIVE MIND", "MATH NINJA"]
+_SUPABASE = None
+_ACTIVE_USER = None
 
-# ------------------------- DATABASE & LOGIN -------------------------
-
-def db():
+def _local_db():
     con = sqlite3.connect(DB_FILE, check_same_thread=False)
     con.row_factory = sqlite3.Row
     return con
 
-def init_db():
-    with db() as con:
-        con.execute("""CREATE TABLE IF NOT EXISTS students (
-            username TEXT PRIMARY KEY,
-            full_name TEXT NOT NULL,
-            salt TEXT NOT NULL,
-            password_hash TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        )""")
+def _init_local_db():
+    with _local_db() as con:
         con.execute("""CREATE TABLE IF NOT EXISTS results (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT NOT NULL,
-            game TEXT NOT NULL,
-            score INTEGER NOT NULL,
-            correct INTEGER NOT NULL,
-            total INTEGER NOT NULL,
-            accuracy REAL NOT NULL,
-            level_reached INTEGER NOT NULL,
-            details TEXT,
-            played_at TEXT NOT NULL,
-            FOREIGN KEY(username) REFERENCES students(username)
-        )""")
+            id INTEGER PRIMARY KEY AUTOINCREMENT, student_id TEXT, username TEXT NOT NULL,
+            full_name TEXT, game TEXT NOT NULL, score INTEGER NOT NULL, correct INTEGER NOT NULL,
+            total INTEGER NOT NULL, accuracy REAL NOT NULL, level_reached INTEGER NOT NULL,
+            details TEXT, played_at TEXT NOT NULL)""")
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(results)").fetchall()}
+        for name in ("student_id", "full_name"):
+            if name not in cols:
+                con.execute(f"ALTER TABLE results ADD COLUMN {name} TEXT")
+_init_local_db()
 
-def hash_password(password, salt):
-    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 150000).hex()
-
-def register_student(full_name, username, password):
-    salt = secrets.token_hex(16)
-    try:
-        with db() as con:
-            con.execute(
-                "INSERT INTO students VALUES (?, ?, ?, ?, ?)",
-                (username.strip().lower(), full_name.strip(), salt,
-                 hash_password(password, salt), datetime.now().isoformat(timespec="seconds"))
-            )
-        return True, "Account successfully created. Please login."
-    except sqlite3.IntegrityError:
-        return False, "This Login ID is already registered. Please choose another."
-
-def verify_login(username, password):
-    with db() as con:
-        row = con.execute("SELECT * FROM students WHERE username=?",
-                          (username.strip().lower(),)).fetchone()
-    if not row:
-        return None
-    if secrets.compare_digest(hash_password(password, row["salt"]), row["password_hash"]):
-        return {"username": row["username"], "full_name": row["full_name"]}
-    return None
+def _current_username():
+    return str((_ACTIVE_USER or {}).get("username", "")).strip().lower()
 
 def save_result(game, score, correct, total, level, details=None):
     accuracy = round((correct / total) * 100, 1) if total else 0.0
-    with db() as con:
+    user = _ACTIVE_USER or {}
+    played_at = datetime.now().isoformat(timespec="seconds")
+    payload = {
+        "student_id": str(user.get("id", "")), "username": _current_username(),
+        "full_name": str(user.get("full_name", "")), "game": game,
+        "score": int(score), "correct": int(correct), "total": int(total),
+        "accuracy": accuracy, "level_reached": int(level),
+        "details": json.dumps(details or {}, ensure_ascii=False), "played_at": played_at
+    }
+    if _SUPABASE is not None:
+        try:
+            _SUPABASE.table("mind_power_results").insert(payload).execute()
+            return accuracy
+        except Exception as exc:
+            st.error(f"Cloud save failed; this result is saved locally only: {exc}")
+    with _local_db() as con:
         con.execute("""INSERT INTO results
-            (username, game, score, correct, total, accuracy, level_reached, details, played_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (st.session_state.user["username"], game, int(score), int(correct), int(total),
-             accuracy, int(level), json.dumps(details or {}, ensure_ascii=False),
-             datetime.now().isoformat(timespec="seconds")))
+            (student_id, username, full_name, game, score, correct, total, accuracy,
+             level_reached, details, played_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (payload["student_id"], payload["username"], payload["full_name"], payload["game"],
+             payload["score"], payload["correct"], payload["total"], payload["accuracy"],
+             payload["level_reached"], payload["details"], played_at))
     return accuracy
 
 def get_results(username):
-    with db() as con:
-        return con.execute(
-            "SELECT * FROM results WHERE username=? ORDER BY played_at DESC",
-            (username,)
-        ).fetchall()
-
-init_db()
-
+    username = str(username).strip().lower()
+    if _SUPABASE is not None:
+        try:
+            response = (_SUPABASE.table("mind_power_results").select("*")
+                        .eq("username", username).order("played_at", desc=True).execute())
+            return response.data or []
+        except Exception as exc:
+            st.warning(f"Cloud report unavailable; showing local records: {exc}")
+    with _local_db() as con:
+        rows = con.execute("SELECT * FROM results WHERE username=? ORDER BY played_at DESC",
+                           (username,)).fetchall()
+    return [dict(r) for r in rows]
 # ------------------------- PAGE STYLE -------------------------
 
 # Visual styling uses native Streamlit components only (no HTML/CSS/JavaScript).
@@ -121,9 +101,9 @@ def record_and_finish(game, score, correct, total, level, details=None):
     st.success(f"Game completed! Your accuracy: {accuracy}%")
     st.metric("Your score", score)
     st.info("તમારો પરિણામ તમારા Student Report માં સાચવવામાં આવ્યો છે.")
-    if st.button("🏠 Back to Dashboard", key=f"back_{game}"):
+    if st.button("🏠 Back to Mind Power Dashboard", key=f"back_{game}"):
         reset_game_states()
-        st.session_state.page = "dashboard"
+        st.session_state["mind_power_view"] = "dashboard"
         st.rerun()
 
 def reset_game_states():
@@ -644,187 +624,101 @@ def math_ninja():
         st.session_state.mn_done = True
         st.rerun()
 
-# ------------------------- STUDENT REPORT -------------------------
 
-def report_page():
+def report_page(user):
     st.subheader("📊 MY MIND POWER REPORT")
-    user = st.session_state.user
     rows = get_results(user["username"])
     st.write(f"Student: **{user['full_name']}**  |  Login ID: **{user['username']}**")
     if not rows:
         st.info("હજુ કોઈ ગેમ રમાઈ નથી. ગેમ રમ્યા પછી તમારો રિપોર્ટ અહીં દેખાશે.")
         return
-
-    total_score = sum(r["score"] for r in rows)
-    total_correct = sum(r["correct"] for r in rows)
-    total_questions = sum(r["total"] for r in rows)
-    overall = round(total_correct/total_questions*100, 1) if total_questions else 0
-    x,y,z = st.columns(3)
+    total_score = sum(int(r.get("score", 0)) for r in rows)
+    total_correct = sum(int(r.get("correct", 0)) for r in rows)
+    total_questions = sum(int(r.get("total", 0)) for r in rows)
+    overall = round(total_correct / total_questions * 100, 1) if total_questions else 0
+    x, y, z = st.columns(3)
     x.metric("Total Score", total_score)
     y.metric("Overall Accuracy", f"{overall}%")
     z.metric("Games Played", len(rows))
-
-    # Latest result for each game is used for recommendations.
     latest = {}
     for row in rows:
         if row["game"] not in latest:
             latest[row["game"]] = row
-
     st.markdown("### 🎯 Game-wise Performance")
     for game in GAMES:
         if game in latest:
             r = latest[game]
             st.write(f"**{game}** — Score: {r['score']} | Accuracy: {r['accuracy']}% | Level: {r['level_reached']}")
-            st.progress(min(r["accuracy"]/100, 1.0))
+            st.progress(min(float(r["accuracy"]) / 100, 1.0))
         else:
             st.write(f"**{game}** — Not played yet")
-
     st.markdown("### 💡 Personal Suggestions")
-    suggestions = []
     for game in GAMES:
         if game not in latest:
-            suggestions.append(f"{game}: આ ગેમ હજુ રમાઈ નથી. એક વાર રમીને તમારી કુશળતા ચકાસો.")
-        elif latest[game]["accuracy"] < 50:
-            suggestions.append(f"{game}: તમારો સ્કોર ઓછો છે. આ ગેમ દરરોજ 10–15 મિનિટ પ્રેક્ટિસ કરો.")
-        elif latest[game]["accuracy"] < 75:
-            suggestions.append(f"{game}: સારી શરૂઆત! વધુ ચોકસાઈ માટે આ ગેમની નિયમિત પ્રેક્ટિસ કરો.")
+            st.info(f"{game}: આ ગેમ હજુ રમાઈ નથી. એક વાર રમીને તમારી કુશળતા ચકાસો.")
+        elif float(latest[game]["accuracy"]) < 50:
+            st.info(f"{game}: આ ગેમમાં વધુ પ્રેક્ટિસ કરો અને ફરી પ્રયાસ કરો.")
+        elif float(latest[game]["accuracy"]) < 75:
+            st.info(f"{game}: સારી શરૂઆત! વધુ ચોકસાઈ માટે નિયમિત પ્રેક્ટિસ કરો.")
         else:
-            suggestions.append(f"{game}: ખૂબ સરસ પ્રદર્શન! હવે વધુ લેવલ અને ઝડપનો પડકાર લો.")
-    for item in suggestions:
-        st.info(item)
-
+            st.success(f"{game}: ખૂબ સરસ પ્રદર્શન! હવે વધુ લેવલ અને ઝડપનો પડકાર લો.")
     st.markdown("### 🧠 Overall Performance")
-    if overall >= 85:
-        st.success("Excellent performance! તમે આ ગેમ્સમાં ખૂબ સારું પ્રદર્શન કર્યું છે.")
-    elif overall >= 65:
-        st.info("Good performance. નિયમિત પ્રેક્ટિસથી તમે વધુ સુધારો કરી શકો છો.")
-    elif overall >= 45:
-        st.warning("તમારે વધુ પ્રેક્ટિસની જરૂર છે. ઓછી Accuracy ધરાવતી ગેમથી શરૂઆત કરો.")
-    else:
-        st.warning("હાલનો સ્કોર સુધારવાની તક બતાવે છે. ધીમે ધીમે પ્રેક્ટિસ કરો અને ફરી પ્રયાસ કરો.")
-
-    st.caption("આ રિપોર્ટ ગેમમાં આપેલા જવાબો પર આધારિત છે. તે કોઈ મેડિકલ અથવા IQ નિદાન નથી.")
-    st.markdown("### 📅 Recent Game History")
-    history = [{
-        "Game": r["game"], "Score": r["score"], "Correct": f"{r['correct']}/{r['total']}",
-        "Accuracy": f"{r['accuracy']}%", "Level": r["level_reached"],
-        "Date": r["played_at"].replace("T", " ")
-    } for r in rows]
+    if overall >= 85: st.success("Excellent performance! તમે આ ગેમ્સમાં ખૂબ સારું પ્રદર્શન કર્યું છે.")
+    elif overall >= 65: st.info("Good performance. નિયમિત પ્રેક્ટિસથી તમે વધુ સુધારો કરી શકો છો.")
+    elif overall >= 45: st.warning("વધુ પ્રેક્ટિસથી સુધારો કરી શકાય છે. ઓછી Accuracy ધરાવતી ગેમથી શરૂઆત કરો.")
+    else: st.warning("હાલનો સ્કોર પ્રેક્ટિસની તક બતાવે છે. ધીમે ધીમે ફરી પ્રયાસ કરો.")
+    st.caption("આ રિપોર્ટ ગેમના જવાબો પર આધારિત છે; આ મેડિકલ અથવા IQ નિદાન નથી.")
+    st.markdown("### 📅 Complete Game History")
+    history = [{"Game": r["game"], "Score": r["score"], "Correct": f"{r['correct']}/{r['total']}",
+                "Accuracy": f"{r['accuracy']}%", "Level": r["level_reached"],
+                "Date": str(r["played_at"]).replace("T", " ")} for r in rows]
     st.dataframe(history, use_container_width=True, hide_index=True)
-
     csv_buffer = io.StringIO()
     writer = csv.DictWriter(csv_buffer, fieldnames=list(history[0].keys()))
-    writer.writeheader()
-    writer.writerows(history)
+    writer.writeheader(); writer.writerows(history)
     st.download_button("⬇️ Download My Report (CSV)", csv_buffer.getvalue(),
                        file_name=f"{user['username']}_mind_power_report.csv",
-                       mime="text/csv")
+                       mime="text/csv", key="mind_power_csv_report")
 
-# ------------------------- LOGIN / REGISTRATION -------------------------
-
-def auth_page():
-    header()
-    st.markdown("### Welcome, Brain Champion! 🚀")
-    login_tab, register_tab = st.tabs(["🔐 Student Login", "📝 New Student Registration"])
-    with login_tab:
-        with st.form("login_form"):
-            username = st.text_input("Login ID")
-            password = st.text_input("Password", type="password")
-            submit = st.form_submit_button("Login")
-        if submit:
-            user = verify_login(username, password)
-            if user:
-                st.session_state.user = user
-                st.session_state.page = "dashboard"
-                st.success("Login successful!")
-                st.rerun()
-            else:
-                st.error("Login ID અથવા Password ખોટો છે.")
-    with register_tab:
-        with st.form("register_form"):
-            full_name = st.text_input("Student Full Name")
-            username = st.text_input("Create Login ID")
-            password = st.text_input("Create Password", type="password")
-            confirm = st.text_input("Confirm Password", type="password")
-            submit_reg = st.form_submit_button("Create Student Account")
-        if submit_reg:
-            if not full_name.strip() or not username.strip() or not password:
-                st.error("બધી વિગતો ભરવી જરૂરી છે.")
-            elif len(username.strip()) < 3:
-                st.error("Login ID ઓછામાં ઓછું 3 અક્ષરનું હોવું જોઈએ.")
-            elif len(password) < 6:
-                st.error("Password ઓછામાં ઓછા 6 અક્ષરનો હોવો જોઈએ.")
-            elif password != confirm:
-                st.error("બંને Password સરખા નથી.")
-            else:
-                ok, message = register_student(full_name, username, password)
-                (st.success if ok else st.error)(message)
-
-# ------------------------- MAIN APP -------------------------
-
-if "user" not in st.session_state:
-    st.session_state.user = None
-if "page" not in st.session_state:
-    st.session_state.page = "login"
-
-if st.session_state.user is None:
-    auth_page()
-else:
-    with st.sidebar:
-        st.markdown("## 🧠 MIND POWER")
-        st.write(f"Welcome, **{st.session_state.user['full_name']}**")
-        st.caption(f"ID: {st.session_state.user['username']}")
-        st.divider()
-        page = st.radio("Navigation", ["Dashboard", "Play Games", "My Report"],
-                        index=["dashboard","games","report"].index(st.session_state.page)
-                        if st.session_state.page in ["dashboard","games","report"] else 0)
-        st.session_state.page = {"Dashboard":"dashboard","Play Games":"games","My Report":"report"}[page]
-        if st.button("🚪 Logout"):
-            reset_game_states()
-            st.session_state.user = None
-            st.session_state.page = "login"
-            st.rerun()
-
-    header()
-    if st.session_state.page == "dashboard":
-        st.markdown(f"## Welcome back, {st.session_state.user['full_name']}! 👋")
+def render_mind_power(user, supabase_client=None):
+    global _SUPABASE, _ACTIVE_USER
+    _SUPABASE, _ACTIVE_USER = supabase_client, dict(user)
+    if "mind_power_view" not in st.session_state:
+        st.session_state["mind_power_view"] = "dashboard"
+    st.markdown("# 🧠 MIND POWER GAMING")
+    st.caption("TRAIN YOUR BRAIN • IMPROVE YOUR MEMORY • CHALLENGE YOURSELF")
+    st.caption(f"Personal game profile: {user.get('full_name', 'Student')} · {user.get('username', '')}")
+    view = st.radio("Mind Power Navigation", ["Dashboard", "Play Games", "My Report"],
+        horizontal=True,
+        index=["dashboard", "games", "report"].index(st.session_state["mind_power_view"])
+        if st.session_state["mind_power_view"] in ["dashboard", "games", "report"] else 0,
+        key="mind_power_navigation")
+    st.session_state["mind_power_view"] = {"Dashboard":"dashboard", "Play Games":"games", "My Report":"report"}[view]
+    if st.session_state["mind_power_view"] == "dashboard":
+        st.markdown(f"## Welcome back, {user.get('full_name', 'Student')}! 👋")
         st.write("તમારી યાદશક્તિ, ધ્યાન, ગણિત અને તાર્કિક વિચારશક્તિની પ્રેક્ટિસ શરૂ કરો.")
-        rows = get_results(st.session_state.user["username"])
+        rows = get_results(user["username"])
         st.metric("Games Played", len(rows))
         st.markdown("### 🎮 Choose Your Challenge")
-        cards = [
-            ("🧠 WORD MEMORY GAME","શબ્દોનો ક્રમ યાદ રાખો."),
-            ("🎨 COLOUR STRATEGY GAME","રંગ ઓળખવાની ઝડપ વધારો."),
-            ("🧊 3D BRAIN ROTATOR","આકારોનું Rotation ઓળખો."),
-            ("🕵️ DETECTIVE MIND","Clues પરથી રહસ્ય ઉકેલો."),
-            ("🥷 MATH NINJA","ઝડપથી ગણિતના જવાબ આપો.")
-        ]
+        cards = [("🧠 WORD MEMORY GAME","શબ્દોનો ક્રમ યાદ રાખો."),
+                 ("🎨 COLOUR STRATEGY GAME","રંગ ઓળખવાની ઝડપ વધારો."),
+                 ("🧊 3D BRAIN ROTATOR","આકારોનું Rotation ઓળખો."),
+                 ("🕵️ DETECTIVE MIND","Clues પરથી રહસ્ય ઉકેલો."),
+                 ("🥷 MATH NINJA","ઝડપથી ગણિતના જવાબ આપો.")]
         cols = st.columns(2)
-        for i,(name,desc) in enumerate(cards):
-            with cols[i%2]:
+        for i, (name, desc) in enumerate(cards):
+            with cols[i % 2]:
                 with st.container(border=True):
-                    st.markdown(f"### {name}")
-                    st.write(desc)
-        if st.button("🚀 Start Playing"):
-            st.session_state.page = "games"
-            st.rerun()
-
-    elif st.session_state.page == "games":
-        game = st.selectbox("Select a game", GAMES)
+                    st.markdown(f"### {name}"); st.write(desc)
+        if st.button("🚀 Start Playing", key="mind_power_start"):
+            st.session_state["mind_power_view"] = "games"; st.rerun()
+    elif st.session_state["mind_power_view"] == "games":
+        game = st.selectbox("Select a game", GAMES, key="mind_power_game_select")
         st.divider()
-        if game == "WORD MEMORY GAME":
-            word_memory_game()
-        elif game == "COLOUR STRATEGY GAME":
-            colour_game()
-        elif game == "3D BRAIN ROTATOR":
-            brain_rotator()
-        elif game == "DETECTIVE MIND":
-            detective_game()
-        elif game == "MATH NINJA":
-            math_ninja()
-
-    elif st.session_state.page == "report":
-        report_page()
-
-st.markdown("---")
-st.caption("MIND POWER GAMING • Practice your mind, one game at a time.")
+        if game == "WORD MEMORY GAME": word_memory_game()
+        elif game == "COLOUR STRATEGY GAME": colour_game()
+        elif game == "3D BRAIN ROTATOR": brain_rotator()
+        elif game == "DETECTIVE MIND": detective_game()
+        elif game == "MATH NINJA": math_ninja()
+    else:
+        report_page(user)
