@@ -7,7 +7,7 @@ import hashlib
 import secrets
 import io
 import os
-from ai_coach import create_ai_chat, generate_ai_quiz
+from ai_coach import create_ai_chat, generate_ai_quiz, generate_ncert_chapters, generate_ncert_topics
 import base64
 from pathlib import Path
 import base64
@@ -1767,112 +1767,171 @@ if page == T["learning"]:
 
 elif page == T["quiz"]:
 
-    st.markdown(
-        '<div class="kicker">03 / ACTIVE RECALL LAB</div>'
-        '<div class="section-title">AI Quiz Generator</div>',
-        unsafe_allow_html=True
-    )
-    st.caption("Personalized practice based on your class, subject and study content.")
+    # Quiz-only visual system. Other pages and the global website theme stay unchanged.
+    st.markdown("""
+    <style>
+    .quiz-hero {
+        position: relative; overflow: hidden; padding: 30px 32px 27px;
+        border: 1px solid rgba(72,229,255,.42); border-radius: 24px;
+        background: radial-gradient(circle at 88% 12%, rgba(115,83,255,.35), transparent 32%),
+                    radial-gradient(circle at 8% 100%, rgba(0,190,255,.20), transparent 35%),
+                    linear-gradient(120deg, rgba(7,24,55,.98), rgba(15,25,62,.96));
+        box-shadow: 0 18px 48px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.08);
+        margin: 4px 0 22px;
+    }
+    .quiz-hero .eyebrow { color:#6CEBFF; letter-spacing:2.5px; font-size:11px; font-weight:800; }
+    .quiz-hero h1 { color:#fff !important; font-size:clamp(28px,4vw,42px); margin:10px 0 7px; font-weight:850; }
+    .quiz-hero p { color:#D6E9FF !important; font-size:15px; margin:0; max-width:760px; }
+    .quiz-steps { display:flex; flex-wrap:wrap; gap:9px; margin-top:22px; }
+    .quiz-step { padding:7px 12px; border:1px solid rgba(119,205,255,.30); border-radius:30px;
+        background:rgba(7,18,43,.52); color:#E9F7FF; font-size:12px; font-weight:700; }
+    .quiz-step b { color:#69E8FF; margin-right:5px; }
+    .quiz-section-title { color:#EAF5FF; font-weight:800; font-size:19px; margin:6px 0 3px; }
+    .quiz-section-sub { color:#B8D2EF; font-size:13px; margin-bottom:12px; }
+    div[data-testid="stSelectbox"] [data-baseweb="select"] > div {
+        min-height:48px; border-radius:13px !important; border:1px solid rgba(72,169,255,.65) !important;
+        background:linear-gradient(135deg,#10294B,#122448) !important;
+    }
+    .quiz-note { padding:12px 15px; border-radius:13px; border:1px solid rgba(72,229,255,.25);
+        background:rgba(13,42,73,.62); color:#D8ECFF; font-size:13px; }
+    .quiz-mini { color:#80E9FF; font-size:11px; font-weight:800; letter-spacing:1.7px; }
+    </style>
+    <div class="quiz-hero">
+      <div class="eyebrow">AB SCHOOL LOOP AI · SMART ASSESSMENT STUDIO</div>
+      <h1>✦ AI Quiz Generator</h1>
+      <p>Your class. Your NCERT chapter. Your next level. Choose a subject, chapter and topic — your personalised quiz is created automatically.</p>
+      <div class="quiz-steps">
+        <span class="quiz-step"><b>01</b> SUBJECT</span>
+        <span class="quiz-step"><b>02</b> CHAPTER</span>
+        <span class="quiz-step"><b>03</b> TOPIC</span>
+        <span class="quiz-step"><b>04</b> YOUR QUIZ</span>
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
 
     student_class = str(user.get("grade") or "").strip()
     class_subjects = {
-        "Class 9": ["Mathematics", "Science", "Social Science", "English", "Gujarati", "Hindi"],
-        "Class 10": ["Mathematics", "Science", "Social Science", "English", "Gujarati", "Hindi"],
-        "Class 11": ["Physics", "Chemistry", "Mathematics", "Biology", "Accountancy", "Business Studies", "Economics", "English", "Gujarati"],
-        "Class 12": ["Physics", "Chemistry", "Mathematics", "Biology", "Accountancy", "Business Studies", "Economics", "English", "Gujarati"]
+        "Class 9": ["Mathematics", "Science", "Social Science", "English", "Hindi"],
+        "Class 10": ["Mathematics", "Science", "Social Science", "English", "Hindi"],
+        "Class 11": ["Physics", "Chemistry", "Mathematics", "Biology", "Accountancy", "Business Studies", "Economics", "English", "Hindi"],
+        "Class 12": ["Physics", "Chemistry", "Mathematics", "Biology", "Accountancy", "Business Studies", "Economics", "English", "Hindi"]
     }
     allowed_subjects = class_subjects.get(student_class, [])
 
     if user.get("role") != "Student":
-        st.info("The personalized student quiz is available from a student account.")
+        st.info("The personalised student quiz is available from a student account.")
     elif not allowed_subjects:
-        st.warning("Your class is not set in your profile. Please contact your teacher to update your class.")
+        st.warning("Your class is not set in your profile. Please ask your teacher to update your class.")
     else:
-        st.markdown(f"**Logged-in student class:** {student_class}")
-        with st.form("advanced_ai_quiz_setup"):
-            subject = st.selectbox("Subject", allowed_subjects, key="ai_quiz_subject")
-            topic_title = st.text_input("Topic / Chapter", placeholder="e.g. Chemical Bonding")
-            study_content = st.text_area(
-                "Write or paste your topic information / notes",
-                placeholder="Paste textbook notes, definitions, concepts, formulas or chapter content here...",
-                height=190,
-                help="The system uses this content to decide how many questions to create and to keep questions relevant."
-            )
-            make_quiz = st.form_submit_button("⚡ Generate My Quiz", type="primary", use_container_width=True)
+        try:
+            try:
+                quiz_api_key = st.secrets["GEMINI_API_KEY"]
+            except Exception:
+                quiz_api_key = os.getenv("GEMINI_API_KEY")
+            if not quiz_api_key:
+                raise ValueError("Quiz service is not configured. Add GEMINI_API_KEY to Streamlit Secrets.")
 
-        if make_quiz:
-            if not topic_title.strip() or len(study_content.strip()) < 80:
-                st.warning("Please enter a topic and at least a few meaningful sentences of study content so the quiz can be accurate.")
-            else:
+            st.markdown(f'<div class="quiz-mini">YOUR PERSONAL LEARNING PATH</div><div class="quiz-section-title">{student_class} · Select your syllabus</div><div class="quiz-section-sub">Your class is detected from your signed-in student profile.</div>', unsafe_allow_html=True)
+
+            with st.container(border=True):
+                col_a, col_b = st.columns([1, 1])
+                with col_a:
+                    st.caption("STEP 01 · SUBJECT")
+                    subject = st.selectbox("Choose Subject", allowed_subjects, key=f"quiz_subject_{user['id']}_{student_class}")
+                with col_b:
+                    st.caption("STEP 02 · CHAPTER")
+                    chapters_key = f"ncert_chapters_{student_class}_{subject}"
+                    if chapters_key not in st.session_state:
+                        with st.spinner(f"Loading {student_class} {subject} chapters..."):
+                            st.session_state[chapters_key] = generate_ncert_chapters(student_class, subject, quiz_api_key, "2025-26")
+                    chapters = st.session_state[chapters_key]
+                    if not chapters:
+                        st.warning("The NCERT chapter list could not be verified for this subject and edition. Please check the official NCERT textbook portal.")
+                        chapter = None
+                    else:
+                        chapter = st.selectbox("Choose Chapter", chapters, key=f"quiz_chapter_{user['id']}_{subject}")
+
+                topics = []
+                if chapter:
+                    st.divider()
+                    st.caption("STEP 03 · TOPIC")
+                    topics_key = f"ncert_topics_{student_class}_{subject}_{chapter}"
+                    if topics_key not in st.session_state:
+                        with st.spinner("Loading topics from the selected chapter..."):
+                            st.session_state[topics_key] = generate_ncert_topics(student_class, subject, chapter, quiz_api_key, "2025-26")
+                    topics = st.session_state[topics_key]
+                    if topics:
+                        topic = st.selectbox("Choose Topic", ["Complete chapter practice"] + topics, key=f"quiz_topic_{user['id']}_{subject}_{chapter}")
+                    else:
+                        topic = None
+                        st.warning("Topics could not be verified for this chapter. Please choose another chapter or try again later.")
+                else:
+                    topic = None
+
+                st.markdown('<div class="quiz-note">✨ <b>Smart quiz mode:</b> No notes to paste. Questions, difficulty and question count are selected automatically from your NCERT chapter and topic.</div>', unsafe_allow_html=True)
+                generate_clicked = st.button("⚡ Generate My Personalised Quiz", type="primary", use_container_width=True, disabled=not bool(chapter and topic), key=f"generate_ncert_quiz_{user['id']}")
+
+            if generate_clicked and chapter and topic:
                 try:
-                    try:
-                        quiz_api_key = st.secrets["GEMINI_API_KEY"]
-                    except Exception:
-                        quiz_api_key = os.getenv("GEMINI_API_KEY")
-                    if not quiz_api_key:
-                        raise ValueError("Quiz service is not configured. Add GEMINI_API_KEY to Streamlit Secrets.")
-
                     history = get_recent_quiz_questions(user["id"], subject, 50)
                     own_results = get_user_results(user["id"])
                     subject_results = [r for r in own_results if r["subject"] == subject]
                     performance = {}
                     if subject_results:
+                        recent = subject_results[:5]
                         performance = {
-                            "recent_average_percent": round(sum((r["score"] / max(r["total"], 1)) * 100 for r in subject_results[:5]) / min(len(subject_results), 5), 1),
-                            "recent_attempts": len(subject_results[:5]),
-                            "instruction": "Use more foundational questions if recent average is below 50; balanced practice from 50 to 79; more reasoning and challenging questions at 80 or above."
+                            "recent_average_percent": round(sum((r["score"] / max(r["total"], 1)) * 100 for r in recent) / len(recent), 1),
+                            "recent_attempts": len(recent),
+                            "instruction": "Use more foundational questions below 50%; balanced practice from 50-79%; more reasoning and challenging questions at 80% or above."
                         }
-
-                    with st.spinner("Creating a fresh quiz from your study content..."):
+                    curriculum_context = (
+                        f"NCERT academic session 2025-26. Class: {student_class}. Subject: {subject}. "
+                        f"Chapter: {chapter}. Selected topic: {topic}. "
+                        "Generate questions from the standard NCERT textbook content for this exact class, subject, chapter and topic. "
+                        "No student notes were supplied. Do not ask the student to paste notes."
+                    )
+                    with st.spinner("Building your fresh NCERT practice quiz..."):
                         generated = generate_ai_quiz(
-                            quiz_api_key, student_class, subject, topic_title.strip(),
-                            study_content.strip(), history, performance
+                            quiz_api_key, student_class, subject,
+                            f"{chapter} — {topic}", curriculum_context,
+                            history, performance
                         )
                     questions = generated["questions"]
-                    save_quiz_questions(user["id"], subject, topic_title.strip(), questions)
+                    save_quiz_questions(user["id"], subject, f"{chapter} — {topic}", questions)
                     st.session_state.active_quiz = {
-                        "owner_id": user["id"],
-                        "subject": subject,
-                        "topic": topic_title.strip(),
+                        "owner_id": user["id"], "subject": subject,
+                        "topic": f"{chapter} · {topic}",
                         "language": generated.get("language", "Auto-detected"),
                         "questions": questions
                     }
                     st.session_state.pop("last_quiz_review", None)
+                    st.session_state.pop("last_quiz_score", None)
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Quiz could not be generated: {exc}")
+        except Exception as exc:
+            st.error(f"The NCERT curriculum could not be loaded: {exc}")
+            st.markdown("[Open the official NCERT textbook portal](https://ncert.nic.in/textbook.php)")
 
     quiz = st.session_state.get("active_quiz")
     if quiz and quiz.get("owner_id") == user["id"]:
         st.divider()
-        st.markdown(f"### {quiz['subject']} · {quiz['topic']}")
-        st.caption(f"{len(quiz['questions'])} questions · Language: {quiz.get('language', 'Automatically detected')} · Difficulty is automatically balanced")
-
+        st.markdown(f"### ✨ {quiz['subject']} · {quiz['topic']}")
+        st.caption(f"{len(quiz['questions'])} questions · Language: {quiz.get('language', 'Automatically detected')} · Difficulty adapts automatically")
         with st.form("quiz_attempt_form"):
             answers = []
             for i, item in enumerate(quiz["questions"]):
                 st.markdown(f"**Q{i+1}. {item['question']}**")
                 st.caption(f"{item.get('difficulty', 'Medium')} · {item.get('concept', quiz['topic'])}")
                 if item["type"] == "multiple_select":
-                    selected = st.multiselect(
-                        "Select all correct options", item["options"],
-                        key=f"quiz_{quiz['owner_id']}_{i}_{hash(quiz['topic'])}"
-                    )
+                    selected = st.multiselect("Select all correct options", item["options"], key=f"quiz_{quiz['owner_id']}_{i}_{hash(quiz['topic'])}")
                     answers.append(selected)
                 else:
-                    answers.append(st.radio(
-                        "Choose one answer", item["options"],
-                        key=f"quiz_{quiz['owner_id']}_{i}_{hash(quiz['topic'])}",
-                        index=None
-                    ))
-
+                    answers.append(st.radio("Choose one answer", item["options"], key=f"quiz_{quiz['owner_id']}_{i}_{hash(quiz['topic'])}", index=None))
             submitted = st.form_submit_button("Submit Quiz", type="primary", use_container_width=True)
 
         if submitted:
-            unanswered = []
-            for i, (answer, item) in enumerate(zip(answers, quiz["questions"])):
-                if answer is None or answer == []:
-                    unanswered.append(i + 1)
+            unanswered = [i + 1 for i, answer in enumerate(answers) if answer is None or answer == []]
             if unanswered:
                 st.warning("Please answer every question before submitting. Missing: " + ", ".join(map(str, unanswered)))
             else:
@@ -1888,15 +1947,12 @@ elif page == T["quiz"]:
                         is_correct = answer == correct_options[0]
                     correct_count += int(is_correct)
                     review.append({
-                        "question": item["question"],
-                        "your_answer": your_answer,
+                        "question": item["question"], "your_answer": your_answer,
                         "correct_answer": ", ".join(correct_options),
-                        "explanation": item["explanation"],
-                        "is_correct": is_correct,
+                        "explanation": item["explanation"], "is_correct": is_correct,
                         "difficulty": item.get("difficulty", "Medium"),
                         "concept": item.get("concept", quiz["topic"])
                     })
-
                 save_result(user["id"], quiz["subject"], quiz["topic"], correct_count, len(answers))
                 st.session_state.last_quiz_review = review
                 st.session_state.last_quiz_score = {"score": correct_count, "total": len(answers), "subject": quiz["subject"], "topic": quiz["topic"]}
@@ -1908,7 +1964,7 @@ elif page == T["quiz"]:
         score = result.get("score", 0)
         total = result.get("total", len(st.session_state.last_quiz_review))
         st.divider()
-        st.markdown("## Quiz Result & Detailed Answer Key")
+        st.markdown("## 🏆 Your Quiz Performance")
         st.success(f"Score: {score}/{total} ({round(score / max(total, 1) * 100)}%)")
         st.progress(score / max(total, 1))
         for i, item in enumerate(st.session_state.last_quiz_review):
@@ -1918,7 +1974,6 @@ elif page == T["quiz"]:
                 st.write(f"**Difficulty:** {item['difficulty']} · **Concept:** {item['concept']}")
                 st.markdown("**Detailed solution**")
                 st.write(item["explanation"])
-
         if score < total:
             st.info("Review the explanations above and practise the concepts where you lost marks.")
         else:
