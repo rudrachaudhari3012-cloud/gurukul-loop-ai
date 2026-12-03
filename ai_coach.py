@@ -1,54 +1,26 @@
-
 import os
 import json
 import re
 from google import genai
 
-
-# ============================================================
-# AB SCHOOL LOOP AI - AI COACH CONFIGURATION
-# ============================================================
-
-MODEL_NAME = "gemini-3.5-flash-lite"
-
-
 SYSTEM_PROMPT = """
 You are AB SCHOOL LOOP AI Coach.
-
 You are a friendly, intelligent school assistant.
-
-Your responsibilities:
-- Help students understand school subjects.
-- Explain difficult topics in simple language.
-- Help with homework step by step.
-- Generate practice questions.
-- Give useful study tips.
-- Encourage independent thinking.
-- Support Gujarati, English, Hindi and other languages
-  used by the student.
-- Keep all responses suitable for school students.
-
-Always respond in the language requested by the student.
-If no language is specified, use the language of the student's message.
+Help students understand school subjects, explain difficult topics simply,
+help with homework step by step, generate practice questions, give study tips,
+and encourage independent thinking. Support Gujarati, English, Hindi and other
+languages the student uses. Keep all responses suitable for school students.
 """
-
 
 QUIZ_SYSTEM_PROMPT = """
 You are the private assessment engine inside AB SCHOOL LOOP AI.
-
-Create accurate, curriculum-appropriate quizzes using the student's
-class, subject, chapter and selected topic.
-
-When student notes are not supplied, use established NCERT textbook
-knowledge for the specified class and topic.
-
-Never claim unsupported facts.
-
-Match the language requested by the student.
-Preserve important scientific and mathematical terms where useful.
+Create accurate, curriculum-appropriate quizzes using the student's class, subject,
+chapter and selected topic. When student notes are not supplied, use established
+NCERT textbook knowledge for the specified class and topic. Never claim unsupported facts.
+Match the language of the supplied topic/content. If it mixes languages, use the
+main language; preserve important scientific/mathematical terms where useful.
 
 Return ONLY valid JSON with this exact structure:
-
 {
   "title": "short quiz title",
   "language": "language name",
@@ -56,185 +28,50 @@ Return ONLY valid JSON with this exact structure:
     {
       "type": "mcq | true_false | multiple_select",
       "question": "question text",
-      "options": [
-        "option A",
-        "option B",
-        "option C",
-        "option D"
-      ],
+      "options": ["option A", "option B", "option C", "option D"],
       "correct_answers": [0],
-      "explanation": "clear detailed explanation",
+      "explanation": "clear, detailed explanation in the same language",
       "difficulty": "Easy | Medium | Hard",
       "concept": "concept tested"
     }
   ]
 }
 
-QUIZ GENERATION RULES:
-
-1. AUTOMATIC QUESTION COUNT
-
-Decide the number of questions from the amount and breadth
-of meaningful content.
-
-- Short topic: normally 10 questions.
-- Medium topic: normally 15 questions.
-- Long topic: normally 20 questions.
-- Very detailed chapter: 25-30 or more questions only
-  when enough distinct concepts genuinely exist.
-
-Never pad short topics with repetitive questions.
-
-2. DIFFICULTY
-
-Automatically mix:
-- Easy
-- Medium
-- Hard
-
-Use previous performance to adjust difficulty when supplied.
-
-Do not ask the student to choose Easy or Hard.
-
-3. QUESTION VARIETY
-
-Include suitable question styles:
-- MCQ
-- True / False
-- Multiple Select
-- Conceptual questions
-- Application-based questions
-- Reasoning questions
-- Assertion and Reason
-- Numerical problems where appropriate
-
-Represent Assertion-Reason and numerical questions as MCQ
-when needed by the JSON schema.
-
-4. QUESTION FORMAT
-
-For true_false:
-- Exactly two options.
-- Use True and False in the requested language.
-
-For mcq:
-- Exactly four options.
-- Exactly one correct answer.
-
-For multiple_select:
-- Exactly four options.
-- One or more correct answers.
-
-5. ANSWER VALIDATION
-
-- correct_answers must contain zero-based indexes.
-- Every index must be valid.
-- Never provide an answer outside the options.
-- Ensure every question has an unambiguous correct answer
-  or a clearly defined correct set.
-
-6. EXPLANATIONS
-
-Give clear explanations that teach the concept.
-Do not merely repeat the correct option.
-
-7. ORIGINALITY
-
-Do not repeat previous questions.
-Avoid questions that test exactly the same concept repeatedly.
-
-8. ACCURACY
-
-Do not invent textbook facts.
-Use reliable established knowledge.
-If uncertain, do not create unsupported questions.
-
-9. LANGUAGE
-
-Keep questions, options and explanations in the requested language.
-
-10. STUDENT SAFETY
-
-Keep every question and explanation appropriate for school students.
+Rules:
+- Decide the number of questions from the amount and breadth of meaningful
+  content: normally 10 for short content, 15 for medium, 20 for long, and 25-30
+  or more only when the content genuinely contains enough distinct concepts.
+- Never pad a short topic with repetitive or unrelated questions.
+- Automatically mix Easy, Medium and Hard questions. Adjust the mix to the
+  student's previous performance if supplied; do not ask the student to choose.
+- Include varied suitable question styles: MCQ, true/false, multiple-select,
+  conceptual, application, reasoning, assertion-reason and numerical problems
+  where appropriate for the subject. Represent assertion/reason and numerical
+  questions as MCQ when needed by the schema.
+- For true_false, use exactly two options equivalent to True and False in the
+  requested language. For mcq, provide 4 options. For multiple_select, provide
+  4 options and one or more correct_answers indices.
+- correct_answers contains zero-based option indexes only.
+- Every question must have one unambiguous correct answer (or a clearly defined
+  set for multiple_select). Ensure the answer index is valid.
+- Explanations must teach the concept, not merely repeat the correct option.
+- Do not include answers in the question wording. Avoid duplicate questions.
+- Exclude or substantially vary the student's recent previous questions listed
+  below. Do not invent facts outside the provided material for source-based tasks.
 """
 
 
-
-# ============================================================
-# GEMINI CLIENT
-# ============================================================
-
 def _get_client(api_key=None):
-
-    key = (
-        api_key
-        or os.getenv("GEMINI_API_KEY")
-    )
-
+    key = api_key or os.getenv("GEMINI_API_KEY")
     if not key:
-        raise ValueError(
-            "GEMINI_API_KEY is missing. "
-            "Add it to Streamlit Secrets."
-        )
-
-    key = key.strip()
-
+        raise ValueError("GEMINI_API_KEY is missing. Add it to Streamlit Secrets.")
     return genai.Client(api_key=key)
 
-# ============================================================
-# SAFE JSON EXTRACTION
-# ============================================================
-
-def _extract_json(raw):
-
-    if not raw:
-        raise ValueError(
-            "Gemini returned an empty response."
-        )
-
-    raw = raw.strip()
-
-    raw = re.sub(
-        r"^```(?:json)?\s*",
-        "",
-        raw,
-        flags=re.IGNORECASE
-    )
-
-    raw = re.sub(
-        r"\s*```$",
-        "",
-        raw
-    )
-
-    try:
-        return json.loads(raw)
-
-    except json.JSONDecodeError:
-
-        start = raw.find("{")
-        end = raw.rfind("}")
-
-        if start == -1 or end == -1:
-            raise ValueError(
-                "Gemini did not return valid JSON."
-            )
-
-        return json.loads(
-            raw[start:end + 1]
-        )
-
-
-# ============================================================
-# AI CHAT
-# ============================================================
 
 def create_ai_chat(api_key=None):
-
     client = _get_client(api_key)
-
     return client.chats.create(
-        model=MODEL_NAME,
+        model="gemini-3.5-flash-lite",
         config={
             "system_instruction": SYSTEM_PROMPT,
             "temperature": 0.7
@@ -242,271 +79,154 @@ def create_ai_chat(api_key=None):
     )
 
 
-# ============================================================
-# ADVANCED AI QUIZ GENERATOR
-# ============================================================
-
-def generate_ai_quiz(
-    api_key,
-    student_class,
-    subject,
-    topic,
-    content,
-    previous_questions=None,
-    previous_performance=None,
-    language="English"
-):
-
+def generate_ai_quiz(api_key, student_class, subject, topic, content,
+                     previous_questions=None, previous_performance=None):
+    """Generate a fresh structured quiz using the existing Gemini API key."""
     client = _get_client(api_key)
-
     previous_questions = previous_questions or []
-
     previous_performance = previous_performance or {}
 
-    previous_questions = previous_questions[-30:]
-
-    prompt = f"""
-{QUIZ_SYSTEM_PROMPT}
+    prompt = f"""{QUIZ_SYSTEM_PROMPT}
 
 STUDENT CLASS: {student_class}
-
 SUBJECT: {subject}
-
 TOPIC TITLE: {topic}
+NCERT STUDY CONTEXT (no student notes are required):\n{content}
 
-REQUESTED LANGUAGE: {language}
-
-NCERT STUDY CONTEXT:
-{content}
-
-PREVIOUS PERFORMANCE:
+PREVIOUS PERFORMANCE (use only to tune difficulty):
 {json.dumps(previous_performance, ensure_ascii=False)}
 
-RECENT PREVIOUS QUESTIONS:
-{json.dumps(previous_questions, ensure_ascii=False)}
+RECENT QUESTIONS TO AVOID REPEATING:
+{json.dumps(previous_questions[-50:], ensure_ascii=False)}
 
-Use previous performance only to adjust the difficulty.
-
-Avoid repeating recent previous questions.
-
-Generate a fresh, varied and accurate quiz.
-
-Return ONLY valid JSON.
+Create a fresh quiz now. Return JSON only. Use 10 questions for a focused topic, 15 for a broad topic, and 20 or more only when the selected chapter/topic genuinely supports that many distinct questions.
 """
-
     response = client.models.generate_content(
-        model=MODEL_NAME,
+        model="gemini-3.5-flash-lite",
         contents=prompt,
         config={
-            "temperature": 0.8,
+            "system_instruction": QUIZ_SYSTEM_PROMPT,
+            "temperature": 0.85,
             "response_mime_type": "application/json"
         }
     )
+    raw = (response.text or "").strip()
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
+    data = json.loads(raw)
+    if not isinstance(data, dict) or not isinstance(data.get("questions"), list):
+        raise ValueError("The quiz response had an invalid format. Please generate again.")
 
-    data = _extract_json(response.text)
+    cleaned = []
+    for item in data["questions"]:
+        if not isinstance(item, dict):
+            continue
+        qtype = str(item.get("type", "mcq")).lower().strip()
+        if qtype not in {"mcq", "true_false", "multiple_select"}:
+            qtype = "mcq"
+        question = str(item.get("question", "")).strip()
+        options = item.get("options", [])
+        correct = item.get("correct_answers", [])
+        if not question or not isinstance(options, list) or len(options) < 2:
+            continue
+        try:
+            correct = sorted({int(x) for x in correct})
+        except (TypeError, ValueError):
+            continue
+        if not correct or any(x < 0 or x >= len(options) for x in correct):
+            continue
+        if qtype != "multiple_select" and len(correct) != 1:
+            continue
+        if qtype == "true_false" and len(options) != 2:
+            continue
+        cleaned.append({
+            "type": qtype,
+            "question": question,
+            "options": [str(x) for x in options],
+            "correct_answers": correct,
+            "explanation": str(item.get("explanation", "Explanation not provided.")).strip(),
+            "difficulty": str(item.get("difficulty", "Medium")).title(),
+            "concept": str(item.get("concept", topic)).strip()
+        })
 
-    if not isinstance(data, dict):
+    if len(cleaned) < 10:
         raise ValueError(
-            "Gemini returned an invalid quiz structure."
+            f"Only {len(cleaned)} valid questions were generated. Add more topic content and try again."
         )
-
-    questions = data.get("questions")
-
-    if not isinstance(questions, list) or not questions:
-        raise ValueError(
-            "No valid questions were generated."
-        )
-
-    valid_types = {
-        "mcq",
-        "true_false",
-        "multiple_select"
-    }
-
-    for question in questions:
-
-        if not isinstance(question, dict):
-            raise ValueError(
-                "Invalid question format."
-            )
-
-        if question.get("type") not in valid_types:
-            raise ValueError(
-                "Invalid question type returned."
-            )
-
-        options = question.get("options")
-
-        answers = question.get("correct_answers")
-
-        if not isinstance(options, list) or not options:
-            raise ValueError(
-                "Question options are missing."
-            )
-
-        if not isinstance(answers, list) or not answers:
-            raise ValueError(
-                "Correct answers are missing."
-            )
-
-        for answer in answers:
-
-            if (
-                not isinstance(answer, int)
-                or isinstance(answer, bool)
-                or answer < 0
-                or answer >= len(options)
-            ):
-                raise ValueError(
-                    "Invalid correct answer index."
-                )
-
-        if question["type"] == "true_false":
-            if len(options) != 2:
-                raise ValueError(
-                    "True/False questions need exactly two options."
-                )
-
-        elif len(options) != 4:
-            raise ValueError(
-                "MCQ and Multiple Select questions need four options."
-            )
-
-        if (
-            question["type"] == "mcq"
-            and len(set(answers)) != 1
-        ):
-            raise ValueError(
-                "MCQ must have exactly one correct answer."
-            )
-
-    data.setdefault("title", f"{subject} - {topic}")
-
-    data.setdefault("language", language)
-
+    data["questions"] = cleaned
     return data
 
 
-# ============================================================
-# NCERT CURRICULUM LIST GENERATOR
-# ============================================================
-
-def _generate_curriculum_list(api_key, prompt):
-
+def _generate_curriculum_list(prompt, api_key=None, field_name="items"):
+    """Return a complete, de-duplicated curriculum list from Gemini."""
     client = _get_client(api_key)
+    last_error = None
+    for attempt in range(2):
+        try:
+            response = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=prompt,
+                config={
+                    "temperature": 0.05,
+                    "response_mime_type": "application/json",
+                    "max_output_tokens": 8192
+                }
+            )
+            raw = (response.text or "").strip()
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
+            data = json.loads(raw)
+            values = data.get(field_name, []) if isinstance(data, dict) else []
+            if not isinstance(values, list):
+                raise ValueError(f"The curriculum response did not contain a {field_name} list.")
 
-    response = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=prompt,
-        config={
-            "temperature": 0.2,
-            "response_mime_type": "application/json"
-        }
-    )
-
-    data = _extract_json(response.text)
-
-    if isinstance(data, list):
-        return data
-
-    if isinstance(data, dict):
-
-        items = data.get("items", [])
-
-        if isinstance(items, list):
-            return items
-
-    return []
+            cleaned = []
+            seen = set()
+            for value in values:
+                if isinstance(value, str):
+                    item = value.strip()
+                elif isinstance(value, dict):
+                    item = str(value.get("title", "")).strip()
+                else:
+                    continue
+                if item and item.casefold() not in seen:
+                    cleaned.append(item)
+                    seen.add(item.casefold())
+            if cleaned:
+                return cleaned
+            raise ValueError(f"No {field_name} were returned. Please retry.")
+        except Exception as exc:
+            last_error = exc
+    raise ValueError(f"Could not load the full curriculum list: {last_error}")
 
 
-# ============================================================
-# NCERT CHAPTER GENERATOR
-# ============================================================
-
-def generate_ncert_chapters(
-    api_key,
-    student_class,
-    subject,
-    edition="2025-26"
-):
-
-    prompt = f"""
-You are an NCERT curriculum assistant.
-
-Find the chapter names for:
-
-Class: {student_class}
-Subject: {subject}
-Edition / Academic Session: {edition}
-
-Return ONLY valid JSON in this format:
-
-{{
-    "items": [
-        "Chapter 1",
-        "Chapter 2",
-        "Chapter 3"
-    ]
-}}
-
-Rules:
-- Use correct textbook chapter names.
-- Preserve the original chapter order.
-- Do not invent chapter names.
-- Do not add explanations.
-- If you cannot verify the chapter list, return:
-  {{"items": []}}
+def generate_ncert_chapters(student_class, subject, api_key=None, edition="2025-26"):
+    """Return the complete ordered chapter list for the requested NCERT class/subject."""
+    prompt = f"""You are building a complete school curriculum navigation list.
+Return ONLY valid JSON in this exact shape: {{"chapters":["Chapter 1 title","Chapter 2 title"]}}.
+Task: list EVERY chapter in the official NCERT textbook for academic session {edition}, {student_class}, subject {subject}.
+Requirements:
+- Enumerate the entire textbook from the first chapter to the last chapter.
+- Do NOT return only sample chapters, popular chapters, selected chapters, or the first three chapters.
+- Do NOT truncate the list. Include every chapter that appears in the contents/index for this class, subject and edition.
+- Preserve official chapter titles and textbook order. Include chapter numbers in the strings when useful to preserve order.
+- Do not mix chapters from another class, subject, board, or academic session.
+- Do not invent chapters. If this subject is not an NCERT textbook for this class/session or cannot be identified reliably, return {{"chapters":[]}}.
+- Before returning JSON, check that the list reaches the final chapter in the book's contents.
 """
-
-    return _generate_curriculum_list(
-        api_key,
-        prompt
-    )
+    return _generate_curriculum_list(prompt, api_key, "chapters")
 
 
-# ============================================================
-# NCERT TOPIC GENERATOR
-# ============================================================
-
-def generate_ncert_topics(
-    api_key,
-    student_class,
-    subject,
-    chapter,
-    edition="2025-26"
-):
-
-    prompt = f"""
-You are an NCERT textbook curriculum assistant.
-
-Find the topics and subtopics from:
-
-Class: {student_class}
-Subject: {subject}
-Chapter: {chapter}
-Edition / Academic Session: {edition}
-
-Return ONLY valid JSON:
-
-{{
-    "items": [
-        "Topic 1",
-        "Topic 2",
-        "Topic 3"
-    ]
-}}
-
-Rules:
-- Follow the selected textbook chapter.
-- Keep topics in textbook order.
-- Include important subtopics.
-- Do not invent unrelated topics.
-- Do not add explanations.
-- If you cannot verify the topics, return:
-  {{"items": []}}
+def generate_ncert_topics(student_class, subject, chapter, api_key=None, edition="2025-26"):
+    """Return all meaningful section/topic headings for one selected chapter."""
+    prompt = f"""You are building a complete chapter topic navigation list for students.
+Return ONLY valid JSON in this exact shape: {{"topics":["Topic 1","Topic 2"]}}.
+Textbook: NCERT {edition}; {student_class}; subject {subject}; chapter {chapter}.
+Requirements:
+- List ALL main topics, subtopics, section headings and teachable concepts that belong to this chapter.
+- Follow the chapter's natural textbook order from beginning to end; do not stop after a few examples.
+- Do NOT return only three topics or a short sample.
+- Keep each item concise and suitable for a student selection menu.
+- Do not include topics from other chapters or invent unsupported headings.
+- If the exact chapter cannot be identified reliably, return {{"topics":[]}}.
+- Check that the final topics cover the complete chapter, not just its opening section.
 """
-
-    return _generate_curriculum_list(
-        api_key,
-        prompt
-    )
+    return _generate_curriculum_list(prompt, api_key, "topics")
