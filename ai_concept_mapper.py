@@ -1,7 +1,7 @@
 """AI Concept Mapper + Notebook for AB SCHOOL LOOP AI.
 Uses the existing Gemini API secret and existing NCERT chapter/topic helpers.
 """
-import json, re
+import json, re, time
 import streamlit as st
 from google import genai
 
@@ -21,13 +21,73 @@ def _client():
         raise ValueError("GEMINI_API_KEY Streamlit Secrets માં ઉમેરો.")
     return genai.Client(api_key=key)
 
-def _json_response(prompt, system):
-    response = _client().models.generate_content(
-        model=MODEL, contents=prompt,
-        config={"system_instruction": system, "temperature": 0.25,
-                "response_mime_type":"application/json", "max_output_tokens":8192})
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", (response.text or "").strip(), flags=re.I)
-    return json.loads(raw)
+
+def _is_temporary_api_error(exc):
+    """Identify temporary Gemini throttling / availability failures."""
+    message = str(exc).lower()
+    markers = ("503", "429", "unavailable", "resource_exhausted",
+               "too many requests", "high demand", "overloaded",
+               "temporarily", "rate limit", "internal server error")
+    return any(marker in message for marker in markers)
+
+
+def _json_response(prompt, system, max_attempts=6):
+    """
+    Robust Gemini JSON call.
+    Uses exponential backoff for 429/503 and retries malformed JSON separately.
+    A fresh client is used per attempt to avoid stale client state.
+    """
+    delays = [3, 8, 15, 25, 40]
+    last_error = None
+
+    for attempt in range(max_attempts):
+        client = None
+        try:
+            client = _client()
+            response = client.models.generate_content(
+                model=MODEL,
+                contents=prompt,
+                config={
+                    "system_instruction": system,
+                    "temperature": 0.2,
+                    "response_mime_type": "application/json",
+                    "max_output_tokens": 8192,
+                },
+            )
+            raw = (response.text or "").strip()
+            raw = re.sub(r"^```(?:json)?\\s*|\\s*```$", "", raw, flags=re.I).strip()
+            if not raw:
+                raise ValueError("Gemini તરફથી ખાલી જવાબ મળ્યો.")
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError as parse_error:
+                # One compact repair request is more reliable than parsing a truncated payload.
+                last_error = parse_error
+                if attempt < max_attempts - 1:
+                    prompt = (
+                        "Return ONLY one complete valid JSON object matching the original request. "
+                        "Do not use markdown fences or comments. Ensure all strings and arrays are closed.\\n\\n"
+                        + prompt
+                    )
+                    time.sleep(delays[min(attempt, len(delays) - 1)])
+                    continue
+                raise ValueError(
+                    "Gemini એ સંપૂર્ણ JSON આપ્યો નથી. આ request ફરીથી કરો; notebookમાં પહેલેથી બનેલા topics સાચવાયેલા રહેશે."
+                ) from parse_error
+
+        except Exception as exc:
+            last_error = exc
+            if attempt >= max_attempts - 1 or not _is_temporary_api_error(exc):
+                raise
+            time.sleep(delays[min(attempt, len(delays) - 1)])
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+
+    raise RuntimeError(f"Gemini request નિષ્ફળ ગઈ: {last_error}")
 
 def make_concept_map(student_class, subject, chapter, language, topics, profile=None):
     system = "You are an expert school curriculum teacher. Return accurate, student-friendly JSON only. Never invent official syllabus claims."
@@ -41,17 +101,67 @@ Include all supplied topics, group logically, explain prerequisite relationships
         raise ValueError("AI એ યોગ્ય concept map બનાવ્યો નથી. ફરી પ્રયાસ કરો.")
     return data
 
-def make_notebook(student_class, subject, chapter, language, topics, profile=None):
-    system = "You are a careful textbook-aligned school teacher. Create original notes, not copied textbook passages. Return JSON only."
-    prompt = f"""Create a complete, original student-friendly digital notebook for {student_class}, {subject}, chapter {chapter}.
-Language: {LANG_NAMES.get(language, language)}. Cover every topic/subtopic in this list in order: {json.dumps(topics, ensure_ascii=False)}.
-Learning profile: {json.dumps(profile or {}, ensure_ascii=False)}.
-Return JSON {{\"title\":str,\"intro\":str,\"sections\":[{{\"topic\":str,\"explanation\":str,\"key_points\":[str],\"formula_or_terms\":[str],\"worked_example\":str,\"common_mistake\":str,\"quick_recall\":[str],\"practice_questions\":[str]}}],\"chapter_summary\":str,\"revision_checklist\":[str]}}.
-Make notes comprehensive but clear; use original explanations, include equations only when relevant, no unsupported facts, and cover the full chapter topic list. Never claim exact NCERT wording."""
-    data = _json_response(prompt, system)
-    if not isinstance(data.get("sections"), list) or not data["sections"]:
-        raise ValueError("Notebook યોગ્ય રીતે બની નથી. ફરી પ્રયાસ કરો.")
-    return data
+def make_notebook(student_class, subject, chapter, language, topics, profile=None,
+                  completed_sections=None, progress_callback=None):
+    """
+    Generate one topic at a time so long chapters do not exceed one response limit.
+    Completed sections can be passed back in after a temporary 429/503 failure.
+    """
+    system = (
+        "You are a careful textbook-aligned school teacher. Create original notes, "
+        "not copied textbook passages. Return one complete JSON object only."
+    )
+    sections = list(completed_sections or [])
+    completed_topics = {str(x.get("topic", "")).strip() for x in sections}
+
+    for topic in topics:
+        topic_name = str(topic).strip()
+        if not topic_name or topic_name in completed_topics:
+            continue
+
+        prompt = f"""Create detailed, original, student-friendly study notes for ONE topic of a chapter.
+Class: {student_class}
+Subject: {subject}
+Chapter: {chapter}
+Topic: {topic_name}
+Language: {LANG_NAMES.get(language, language)}
+Learning profile: {json.dumps(profile or {}, ensure_ascii=False)}
+
+Return ONLY this JSON structure:
+{{"topic": "{topic_name}", "explanation": "clear step-by-step explanation from basics to exam level", "key_points": ["..."], "formula_or_terms": ["..."], "worked_example": "fully solved example where relevant", "common_mistake": "...", "quick_recall": ["short recall fact/question"], "practice_questions": ["question with answer or answer key"]}}
+
+Requirements:
+- Explain the topic in a way a school student can understand independently.
+- Include sub-concepts, definitions, logic, derivations or processes where relevant.
+- Give formulas with symbol meanings and units where relevant.
+- Include at least one worked example where the subject/topic allows it.
+- Give 4-8 key points, 3-5 quick-recall prompts and 3-5 practice questions.
+- Use original wording; never copy textbook passages or claim exact NCERT wording.
+- Do not invent facts. If a detail is uncertain, say so briefly.
+- Keep the JSON compact enough to be complete, but make the explanation genuinely useful."""
+
+        result = _json_response(prompt, system, max_attempts=6)
+        if not isinstance(result, dict) or not result.get("explanation"):
+            raise ValueError(f"'{topic_name}' માટે યોગ્ય notes મળ્યાં નથી.")
+        result["topic"] = topic_name
+        sections.append(result)
+        completed_topics.add(topic_name)
+        if progress_callback:
+            progress_callback(list(sections))
+
+    return {
+        "title": f"{chapter} — Complete Chapter Notebook",
+        "intro": f"{student_class} · {subject} · Topic-wise original study notes",
+        "sections": sections,
+        "chapter_summary": (
+            "All listed topics have been covered individually. Review the quick-recall "
+            "points and practice questions for active revision."
+        ),
+        "revision_checklist": [
+            f"Revise {str(topic)}" for topic in topics
+        ],
+    }
+
 
 def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, default_language="English", event_logger=None):
     st.markdown("## 🧠 AI Concept Mapper")
@@ -202,15 +312,51 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
                     if node.get("practice"): st.markdown(f"**Try this:** {node['practice']}")
     st.divider()
     st.markdown("### 📒 Chapter Notebook")
-    if st.button("Create complete chapter notebook", key="cm_make_notebook"):
+    notebook_state_key = "cm_notebook_result"
+    notebook_key_key = "cm_notebook_key"
+    saved_book = st.session_state.get(notebook_state_key, {})
+    saved_sections = saved_book.get("sections", []) if st.session_state.get(notebook_key_key) == key else []
+
+    if saved_sections and len(saved_sections) < len(topics):
+        st.info(
+            f"Notebook progress: {len(saved_sections)} / {len(topics)} topics complete. "
+            "જો Gemini busy થઈને અટકે, તો ફરી button દબાવો; તૈયાર થયેલા topics ફરીથી generate નહીં થાય."
+        )
+
+    if st.button("Create / Continue complete chapter notebook", key="cm_make_notebook"):
         try:
-            with st.spinner("તમારી chapter notebook તૈયાર થઈ રહી છે..."):
-                st.session_state["cm_notebook_result"] = make_notebook(grade, subject, chapter, lang, topics, profile)
-                st.session_state["cm_notebook_key"] = key
+            st.session_state[notebook_key_key] = key
+            with st.spinner("તમારી chapter notebook topic-by-topic તૈયાર થઈ રહી છે..."):
+                def _save_notebook_progress(sections):
+                    st.session_state[notebook_state_key] = {
+                        "title": f"{chapter} — Complete Chapter Notebook",
+                        "intro": f"{grade} · {subject} · Topic-wise original study notes",
+                        "sections": sections,
+                        "chapter_summary": "દરેક topic અલગથી સમજાવીને તૈયાર કરાયેલ chapter revision.",
+                        "revision_checklist": [f"Revise {str(t)}" for t in topics],
+                    }
+
+                result = make_notebook(
+                    grade, subject, chapter, lang, topics, profile,
+                    completed_sections=saved_sections,
+                    progress_callback=_save_notebook_progress,
+                )
+                st.session_state[notebook_state_key] = result
+                st.session_state[notebook_key_key] = key
                 if event_logger:
-                    event_logger("chapter_notebook_generated", subject, chapter, f"Language: {lang}; sections: {len(st.session_state['cm_notebook_result'].get('sections', []))}")
+                    event_logger(
+                        "chapter_notebook_generated", subject, chapter,
+                        f"Language: {lang}; sections: {len(result.get('sections', []))}"
+                    )
+                st.success("Chapter Notebook તૈયાર થઈ ગઈ!")
         except Exception as exc:
             st.error(f"Notebook error: {exc}")
+            partial = st.session_state.get(notebook_state_key, {})
+            done = len(partial.get("sections", []))
+            st.warning(
+                f"{done} topic(s) તૈયાર છે. થોડા સમય પછી 'Create / Continue complete chapter notebook' "
+                "દબાવો; તૈયાર થયેલા topics જળવાઈ રહેશે."
+            )
     book = st.session_state.get("cm_notebook_result")
     if book and st.session_state.get("cm_notebook_key") == key:
         st.subheader(book.get("title", chapter))
