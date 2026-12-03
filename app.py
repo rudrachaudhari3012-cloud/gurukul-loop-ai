@@ -942,6 +942,14 @@ is_teacher = user["role"] == "Teacher"
 is_editor = user["role"] == "Editor"
 is_staff = is_teacher or is_editor
 
+# =====================================================
+# QUICK ACCESS NAVIGATION CALLBACK
+# =====================================================
+def navigate_to(target_page):
+    """Switch the active page when a Quick Access button is clicked."""
+    st.session_state["main_navigation"] = target_page
+
+
 if "ab_theme_mode" not in st.session_state:
     st.session_state.ab_theme_mode = "Dark"
 with st.sidebar:
