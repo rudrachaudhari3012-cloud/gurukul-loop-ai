@@ -16,13 +16,15 @@ def get_base64_image(image_path):
     with open(image_path, "rb") as img_file:
         return base64.b64encode(img_file.read()).decode()
 
-logo_base64 = get_base64_image("logo.png")
+logo_base64 = get_base64_image("logo.png") if Path("logo.png").exists() else ""
 
 from supabase import create_client
-from health_power import render_health_power
+from health_power import render_health_power, render_health_teacher_report
 from datetime import date, datetime
 from mind_power import render_mind_power
 from ai_advanced_coach import render_ai_advanced_coach, log_page_visit
+from ai_concept_mapper import render_concept_mapper
+from school_marks import render_school_marks
 try:
     from reportlab.lib.pagesizes import A4
     from reportlab.pdfgen import canvas
@@ -270,6 +272,9 @@ TEXT = {
         "coach": "Advanced AI Coach",
         "analytics": "Performance Analytics",
         "health":"Health",
+        "concept_mapper": "AI Concept Mapper",
+        "school_marks": "School Marks",
+        "editor_dash": "Editor Dashboard",
         "teacher_dash": "Teacher Dashboard",
         "values": "Values & Reflection",
         "transparent": "Transparent Prototype",
@@ -307,6 +312,9 @@ TEXT = {
         "coach": "એડવાન્સ્ડ AI કોચ",
         "analytics": "પરફોર્મન્સ એનાલિટિક્સ",
         "health": "હેલ્થ",
+        "concept_mapper": "AI કોન્સેપ્ટ મેપર",
+        "school_marks": "શાળાના ગુણ",
+        "editor_dash": "એડિટર ડેશબોર્ડ",
         "teacher_dash": "ટીચર ડેશબોર્ડ",
         "values": "મૂલ્યો અને આત્મચિંતન",
         "transparent": "પારદર્શક પ્રોટોટાઇપ",
@@ -322,6 +330,21 @@ TEXT = {
         ],
         "energy_options": ["ઓછી", "ઠીક", "સારી", "ખૂબ સારી"]
     }
+}
+TEXT["हिन्दी"] = {
+    "tagline":"स्मार्ट लर्निंग · स्वस्थ जीवन · उज्ज्वल भविष्य",
+    "intro":"विद्यार्थियों के विकास और पढ़ाई में सहायता करने वाला प्लेटफ़ॉर्म।",
+    "login":"लॉगिन", "register":"खाता बनाएँ", "username":"यूज़रनेम", "password":"पासवर्ड",
+    "name":"विद्यार्थी / शिक्षक का नाम", "role":"खाते का प्रकार", "student":"विद्यार्थी",
+    "teacher":"शिक्षक", "class":"कक्षा", "enter":"डैशबोर्ड खोलें", "cancel":"रद्द करें / साफ़ करें",
+    "logout":"लॉग आउट", "overview":"डैशबोर्ड", "mind":"माइंड पावर", "learning":"लर्निंग डैशबोर्ड",
+    "quiz":"AI क्विज़ जनरेटर", "coach":"एडवांस्ड AI कोच", "analytics":"प्रदर्शन विश्लेषण",
+    "health":"हेल्थ पावर", "concept_mapper":"AI कॉन्सेप्ट मैपर", "school_marks":"स्कूल परीक्षा के अंक",
+    "editor_dash":"एडिटर डैशबोर्ड", "teacher_dash":"शिक्षक डैशबोर्ड", "values":"मूल्य और आत्मचिंतन",
+    "transparent":"पारदर्शी प्रोटोटाइप", "showcase":"प्रोजेक्ट शोकेस", "roadmap":"रोडमैप और टीम",
+    "judge":"जज प्रश्नोत्तर", "download":"PDF रिपोर्ट डाउनलोड करें",
+    "goal_options":["कठिन विषय समझना","याददाश्त और स्मरण शक्ति सुधारना","परीक्षा प्रदर्शन सुधारना","संतुलित दिनचर्या बनाना"],
+    "energy_options":["कम","ठीक","अच्छी","बहुत अच्छी"]
 }
 
 # =====================================================
@@ -711,8 +734,8 @@ head_left, head_right = st.columns([4, 1])
 with head_right:
     st.session_state.language = st.selectbox(
         "Language / ભાષા",
-        ["English", "ગુજરાતી"],
-        index=["English", "ગુજરાતી"].index(
+        ["English", "ગુજરાતી", "हिन्दी"],
+        index=["English", "ગુજરાતી", "हिन्दी"].index(
             st.session_state.language
         ),
         key="language_pick"
@@ -835,8 +858,11 @@ if st.session_state.user is None:
 
             role_label = st.selectbox(
                 T["role"],
-                [T["student"], T["teacher"]]
+                [T["student"], T["teacher"], "Editor"]
             )
+            editor_code = ""
+            if role_label == "Editor":
+                editor_code = st.text_input("Editor access code", type="password", help="Only authorized school editors can create this account.")
 
             grade = st.selectbox(
                 T["class"],
@@ -868,11 +894,17 @@ if st.session_state.user is None:
 
             else:
                 try:
-                    role = (
-                        "Teacher"
-                        if role_label == T["teacher"]
-                        else "Student"
-                    )
+                    if role_label == "Editor":
+                        try:
+                            expected_editor_code = str(st.secrets.get("EDITOR_ACCESS_CODE", ""))
+                        except Exception:
+                            expected_editor_code = ""
+                        if not expected_editor_code or not secrets.compare_digest(editor_code, expected_editor_code):
+                            st.error("Editor access code invalid છે અથવા Streamlit Secrets માં configured નથી.")
+                            st.stop()
+                        role = "Editor"
+                    else:
+                        role = "Teacher" if role_label == T["teacher"] else "Student"
 
                     create_user(
                         username,
@@ -907,13 +939,46 @@ if st.session_state.user is None:
 
 user = st.session_state.user
 is_teacher = user["role"] == "Teacher"
+is_editor = user["role"] == "Editor"
+is_staff = is_teacher or is_editor
+
+if "ab_theme_mode" not in st.session_state:
+    st.session_state.ab_theme_mode = "Dark"
+with st.sidebar:
+    st.markdown("### Appearance")
+    st.session_state.ab_theme_mode = st.segmented_control("Theme", ["Dark", "Light"], default=st.session_state.ab_theme_mode, key="ab_theme_toggle") or st.session_state.ab_theme_mode
+
+if st.session_state.ab_theme_mode == "Light":
+    st.markdown("""<style>
+    :root{color-scheme:light}
+    .stApp{background:radial-gradient(ellipse at 10% 0%,#d9fbf6 0%,transparent 38%),radial-gradient(ellipse at 90% 10%,#e4eaff 0%,transparent 35%),#f3f8ff!important;color:#10233B!important}
+    [data-testid="stAppViewContainer"],[data-testid="stMain"],.main,.block-container{background:transparent!important}
+    .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp li,.stApp label,.stApp span,.stMarkdown{color:#10233B!important;text-shadow:none!important}
+    [data-testid="stSidebar"]{background:linear-gradient(180deg,#ffffff,#eaf5ff)!important;border-right:1px solid #36D9C5!important;transition:transform .28s ease,width .28s ease!important}
+    [data-testid="stSidebar"] *{color:#10233B!important}
+    [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"]{background:rgba(255,255,255,.92)!important;border:1px solid #b8e9e5!important;box-shadow:0 8px 24px #193b5b12!important}
+    [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p{color:#36516c!important}[data-testid="stMetricValue"],[data-testid="stMetricValue"] *{color:#10233B!important}
+    .stButton>button,.stDownloadButton>button,[data-testid="stFormSubmitButton"]>button{background:linear-gradient(100deg,#168DFF,#36D9C5)!important;color:#fff!important;border:0!important;border-radius:12px!important}
+    .stTextInput input,.stTextArea textarea,[data-baseweb="select"]>div{background:#fff!important;color:#10233B!important;border:1px solid #9ccbd8!important}
+    [data-testid="stAlert"]{background:#eaf5ff!important}[data-testid="stAlert"] *{color:#10233B!important}
+    </style>""",unsafe_allow_html=True)
+else:
+    st.markdown("""<style>
+    :root{color-scheme:dark}
+    .stApp{background:radial-gradient(ellipse at 12% 0%,#123d4c 0%,transparent 34%),radial-gradient(ellipse at 90% 8%,#25214c 0%,transparent 32%),#080F20!important}
+    [data-testid="stSidebar"]{background:linear-gradient(180deg,#080F20,#10233B 60%,#111b38)!important;border-right:1px solid #36D9C566!important;transition:transform .28s ease,width .28s ease!important}
+    [data-testid="stSidebar"] button{transition:all .18s ease!important}
+    [data-testid="stSidebar"] button:hover{border-color:#36D9C5!important;transform:translateX(2px)}
+    [data-testid="stSidebar"] button{margin:3px 0;border-radius:12px!important}
+    [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"]{background:rgba(16,35,59,.88)!important;border:1px solid #36D9C544!important;border-radius:16px!important;box-shadow:0 8px 24px #0004!important}
+    </style>""",unsafe_allow_html=True)
 
 with st.sidebar:
 
-    st.markdown("""
+    st.markdown(f"""
     <div style="padding:8px 0 15px;">
-        <div style="font-size:38px;">🎓</div>
-        <div style="font-size:22px;font-weight:800;">
+        <img src="data:image/png;base64,{logo_base64}" style="width:58px;height:58px;border-radius:50%;object-fit:cover;border:2px solid #36D9C5;box-shadow:0 0 18px #168dff66;" />
+        <div style="font-size:19px;font-weight:800;margin-top:8px;">
             AB SCHOOL<br>LOOP AI
         </div>
         <div style="font-size:12px;color:#a9c5ff;">
@@ -937,33 +1002,25 @@ with st.sidebar:
     # Only the active student-platform sections are shown in navigation.
     # The five presentation-only sections are intentionally hidden.
     nav_items = [
-        T["overview"],
-        T["learning"],
-        T["quiz"],
-        T["mind"],
-        T["coach"],
-        T["analytics"],
-        T["health"],
+        (T["overview"], "⌂"), (T["learning"], "✧"),
+        (T["concept_mapper"], "⌘"), (T["quiz"], "✓"),
+        (T["mind"], "◈"), (T["coach"], "✦"),
+        (T["analytics"], "▥"), (T["health"], "♡"),
+        (T["school_marks"], "▤")
     ]
-
     if is_teacher:
-        nav_items.insert(6, T["teacher_dash"])
-
-    # Quick Access buttons update this radio selection through a callback,
-    # so the same pages remain available from the sidebar and Overview.
-    def navigate_to(target_page):
-        st.session_state["main_navigation"] = target_page
-
-    if st.session_state.get("main_navigation") not in nav_items:
+        nav_items.insert(-1, (T["teacher_dash"], "♙"))
+    if is_editor:
+        nav_items.insert(-1, (T["editor_dash"], "⚙"))
+    nav_labels = [x[0] for x in nav_items]
+    if st.session_state.get("main_navigation") not in nav_labels:
         st.session_state["main_navigation"] = T["overview"]
-
-    page = st.radio(
-        "NAVIGATION",
-        nav_items,
-        index=nav_items.index(st.session_state["main_navigation"]),
-        key="main_navigation",
-        label_visibility="collapsed"
-    )
+    for nav_label, nav_icon in nav_items:
+        is_active = st.session_state.get("main_navigation") == nav_label
+        if st.button(f"{nav_icon}   {nav_label}", key="nav_"+nav_label, use_container_width=True, type="primary" if is_active else "secondary"):
+            st.session_state["main_navigation"] = nav_label
+            st.rerun()
+    page = st.session_state["main_navigation"]
 
     # Track which learning sections each signed-in user opens.
     log_page_visit(user.get("id"), page, DB_PATH)
@@ -1020,6 +1077,33 @@ def style_chart(fig):
         )
     )
     return fig
+# =====================================================
+# AI CONCEPT MAPPER
+# =====================================================
+if page == T["concept_mapper"]:
+    def _concept_profile(student_id):
+        with db() as conn:
+            quizzes = conn.execute("SELECT subject,topic,score,total FROM quiz_results WHERE user_id=? ORDER BY created_at DESC LIMIT 30", (student_id,)).fetchall()
+        return {"recent_quiz_results":[{"subject":r["subject"],"topic":r["topic"],"percent":round(100*r["score"]/max(1,r["total"]))} for r in quizzes]}
+    render_concept_mapper(st, user, generate_ncert_chapters, generate_ncert_topics, _concept_profile)
+
+# =====================================================
+# SCHOOL EXAMINATION MARKS
+# =====================================================
+if page == T["school_marks"]:
+    render_school_marks(st, user, DB_PATH)
+
+# =====================================================
+# EDITOR DASHBOARD
+# =====================================================
+if is_editor and page == T["editor_dash"]:
+    st.markdown("## 🛡️ Editor Dashboard")
+    st.caption("Authorized school data management")
+    render_school_marks(st, user, DB_PATH)
+    with db() as _editor_con:
+        _editor_students = [dict(r) for r in _editor_con.execute("SELECT id,full_name,grade FROM users WHERE role='Student' ORDER BY full_name").fetchall()]
+    render_health_teacher_report(st, _editor_students)
+
 # =====================================================
 # HEALTH POWER AI
 # =====================================================
@@ -2144,6 +2228,8 @@ elif is_teacher and page == T["teacher_dash"]:
         ]
 
     all_results = get_user_results()
+
+    render_health_teacher_report(st, students)
 
     a, b, c = st.columns(3)
 
