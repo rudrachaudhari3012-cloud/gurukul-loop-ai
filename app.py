@@ -18,7 +18,7 @@ def get_base64_image(image_path):
         return base64.b64encode(img_file.read()).decode()
 
 logo_base64 = get_base64_image("logo.png") if Path("logo.png").exists() else ""
-
+from botpress_chat import show_chatbot
 from supabase import create_client
 from health_power import render_health_power, render_health_teacher_report
 from datetime import date, datetime
@@ -725,7 +725,7 @@ if "user" not in st.session_state:
 if "language" not in st.session_state:
     st.session_state.language = "English"
 
-
+show_chatbot()
 # =====================================================
 # LOGIN / REGISTRATION
 # =====================================================
