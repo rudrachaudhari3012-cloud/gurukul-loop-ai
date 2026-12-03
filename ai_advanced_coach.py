@@ -61,6 +61,16 @@ def init_activity_tracking(app_db_path: str):
                 )
             """)
             con.execute("CREATE INDEX IF NOT EXISTS idx_aac_user_time ON ai_coach_activity(user_id, visited_at)")
+            con.execute("""CREATE TABLE IF NOT EXISTS ai_learning_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                subject TEXT NOT NULL DEFAULT '',
+                chapter TEXT NOT NULL DEFAULT '',
+                detail TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )""")
+            con.execute("CREATE INDEX IF NOT EXISTS idx_aac_learning_user_time ON ai_learning_events(user_id, created_at)")
             con.commit()
     except Exception:
         # Do not interrupt the main school app if tracking cannot be initialized.
@@ -85,6 +95,44 @@ def log_page_visit(user_id: Any, page_name: str, app_db_path: str):
         st.session_state[key] = page_name
     except Exception:
         pass
+
+
+def log_learning_event(user_id: Any, event_type: str, subject: str, chapter: str, detail: str, app_db_path: str):
+    """Save a completed learning action (not merely a page visit)."""
+    if not user_id or not event_type:
+        return
+    init_activity_tracking(app_db_path)
+    try:
+        with _connect(app_db_path) as con:
+            con.execute(
+                "INSERT INTO ai_learning_events(user_id,event_type,subject,chapter,detail,created_at) VALUES(?,?,?,?,?,?)",
+                (int(user_id), str(event_type)[:60], str(subject)[:120], str(chapter)[:180], str(detail)[:500], datetime.now().isoformat(timespec="seconds")),
+            )
+            con.commit()
+    except Exception:
+        pass
+
+
+def render_learning_activity_report(st, app_db_path: str, students):
+    """Read-only teacher/editor report for completed Concept Mapper actions."""
+    init_activity_tracking(app_db_path)
+    st.markdown("### 🧠 AI Concept Mapper · Saved Learning Activity")
+    if not students:
+        st.info("No student records available.")
+        return
+    try:
+        with _connect(app_db_path) as con:
+            rows = con.execute(
+                """SELECT e.event_type,e.subject,e.chapter,e.detail,e.created_at,u.full_name,u.grade,u.username
+                   FROM ai_learning_events e JOIN users u ON u.id=e.user_id
+                   WHERE u.role='Student' ORDER BY e.created_at DESC LIMIT 300"""
+            ).fetchall()
+        if rows:
+            st.dataframe(pd.DataFrame([dict(r) for r in rows]), use_container_width=True, hide_index=True)
+        else:
+            st.caption("Concept maps and notebooks will appear here after students generate them.")
+    except Exception as exc:
+        st.warning(f"Learning activity report is unavailable: {exc}")
 
 
 def _get_quiz_data(app_db_path: str, user_id=None):
@@ -144,7 +192,7 @@ def _get_health_data(student_id: Any):
     data = {}
     for table, order_col in (
         ("activity_logs", "created_at"), ("sleep_logs", "created_at"),
-        ("food_logs", "created_at"), ("habit_logs", "created_at"),
+        ("food_logs", "created_at"), ("habit_logs", "created_at"), ("music_logs", "created_at"),
     ):
         data[table] = _safe_rows(
             HEALTH_DB,
@@ -227,6 +275,8 @@ def _student_summary(user: dict, quizzes: list, mind: list, health: dict, visits
         "average_sleep_hours_recent_records": sleep_avg,
         "healthy_habit_missions": len(habits),
         "food_learning_entries": len(food),
+        "music_sessions_saved": len(health.get("music_logs", [])),
+        "music_minutes_saved": sum(int(x.get("duration_minutes") or 0) for x in health.get("music_logs", [])),
         "website_page_visits_logged": len(visits),
         "recent_quiz_records": [
             {"subject": q.get("subject"), "topic": q.get("topic"), "percent": _percent(q), "date": q.get("created_at")}
@@ -464,6 +514,7 @@ def _render_teacher(st, user, app_db_path, supabase_client, api_key):
                 "Quiz Attempts": len(sq),
                 "Quiz Average (%)": round(sum(_percent(x) for x in sq) / len(sq), 1) if sq else None,
                 "Mind Power Games": len(sm), "Health Activity Entries": len(sh.get("activity_logs", [])),
+                "Music Sessions": len(sh.get("music_logs", [])),
                 "Learning Page Visits": len(sv),
             })
         st.markdown("### Class activity table")
@@ -480,9 +531,11 @@ def _render_teacher(st, user, app_db_path, supabase_client, api_key):
         sv = [v for v in all_visits if int(v.get("user_id", -1)) == int(selected["id"])]
         sm = [m for m in all_mind if str(m.get("student_id", "")) == str(selected["id"]) or str(m.get("username", "")).lower() == str(selected.get("username", "")).lower()]
         st.markdown(f"### {selected['full_name']} — individual progress")
-        health_count = len(_get_health_data(selected["id"]).get("activity_logs", []))
+        selected_health = _get_health_data(selected["id"])
+        health_count = len(selected_health.get("activity_logs", []))
+        music_count = len(selected_health.get("music_logs", []))
         x, y, z, w = st.columns(4)
-        x.metric("Quiz Attempts", len(sq)); y.metric("Quiz Average", f"{round(sum(_percent(q) for q in sq)/len(sq),1)}%" if sq else "—"); z.metric("Mind Power Games", len(sm)); w.metric("Health Activity Entries", health_count)
+        x.metric("Quiz Attempts", len(sq)); y.metric("Quiz Average", f"{round(sum(_percent(q) for q in sq)/len(sq),1)}%" if sq else "—"); z.metric("Mind Power Games", len(sm)); w.metric("Music Sessions", music_count)
         if sq:
             qdf = pd.DataFrame(sq)
             qdf["Score (%)"] = qdf.apply(_percent, axis=1)
@@ -490,6 +543,9 @@ def _render_teacher(st, user, app_db_path, supabase_client, api_key):
         if sv:
             st.caption("Recent page visits (visits indicate pages opened, not completed work).")
             st.dataframe(pd.DataFrame(sv)[["page_name", "visited_at"]], use_container_width=True, hide_index=True)
+        if selected_health.get("music_logs"):
+            st.markdown("**Health Power · Music sessions**")
+            st.dataframe(pd.DataFrame(selected_health["music_logs"])[["log_date", "sound_type", "duration_minutes", "created_at"]], use_container_width=True, hide_index=True)
         if sm:
             st.markdown("**Mind Power game records**")
             mdf = pd.DataFrame(sm)
