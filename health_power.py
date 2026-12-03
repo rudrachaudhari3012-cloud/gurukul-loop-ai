@@ -456,9 +456,6 @@ def render_health_power(st, student_id=None):
         st.caption("Report data is filtered to this student's ID. Legacy habit records are preserved in the database but Habit Games is not displayed.")
 
 
-if __name__ == "__main__":
-    render_health_power(st, student_id="local_demo_user")
-
 
 def render_health_teacher_report(st, students):
     """Read-only staff report for the separate Health Power SQLite store.
@@ -511,3 +508,7 @@ def render_health_teacher_report(st, students):
             st.info("No Health Power records are available.")
     finally:
         con.close()
+
+
+if __name__ == "__main__":
+    render_health_power(st, student_id="local_demo_user")
