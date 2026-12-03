@@ -5,7 +5,7 @@ import json, re
 import streamlit as st
 from google import genai
 
-MODEL = "gemini-2.5-flash"  # Stable Gemini model; override with GEMINI_MODEL in Streamlit Secrets if needed.
+MODEL = "gemini-3.5-flash-lite"  # Current model specified by the Gemini API 404 response.
 
 LANG_NAMES = {"English":"English", "ગુજરાતી":"Gujarati", "हिन्दी":"Hindi", "Gujarati":"Gujarati", "Hindi":"Hindi"}
 
@@ -34,6 +34,9 @@ def _json_response(prompt, system):
     except Exception:
         model = MODEL
     model = model or MODEL
+    # Automatically replace the retired model if an old Streamlit Secret remains.
+    if model == "gemini-2.5-flash":
+        model = MODEL
 
     last_error = None
     for attempt in range(2):
