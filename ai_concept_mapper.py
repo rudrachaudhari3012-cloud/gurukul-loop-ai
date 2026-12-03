@@ -23,30 +23,54 @@ def _get_api_key():
     return str(key).strip()
 
 
+def _extract_json_object(raw):
+    """Parse a JSON object from Gemini output, tolerating common formatting slips."""
+    raw = (raw or "").strip().lstrip("\ufeff")
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I).strip()
+    first = raw.find("{")
+    if first < 0:
+        raise ValueError("Gemini response did not contain a JSON object.")
+    # Decode the first complete object; this safely ignores any trailing commentary.
+    decoder = json.JSONDecoder()
+    try:
+        data, _ = decoder.raw_decode(raw[first:])
+        if isinstance(data, dict):
+            return data
+    except json.JSONDecodeError:
+        pass
+    # Common model slip: trailing commas before } or ].
+    candidate = raw[first:]
+    candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
+    data = json.loads(candidate)
+    if not isinstance(data, dict):
+        raise ValueError("Gemini did not return a JSON object.")
+    return data
+
+
 def _json_response(prompt, system):
-    """Call Gemini with fresh clients and retry temporary capacity/service errors."""
+    """Call Gemini with retries for temporary errors and malformed JSON output."""
     key = _get_api_key()
     try:
         model = str(st.secrets.get("GEMINI_MODEL", MODEL)).strip()
     except Exception:
         model = MODEL
     model = model or MODEL
-    # Automatically replace the retired model if an old Streamlit Secret remains.
     if model == "gemini-2.5-flash":
         model = MODEL
 
     last_error = None
     max_attempts = 3
+    current_prompt = prompt
     for attempt in range(max_attempts):
         client = None
         try:
             client = genai.Client(api_key=key)
             response = client.models.generate_content(
                 model=model,
-                contents=prompt,
+                contents=current_prompt,
                 config={
                     "system_instruction": system,
-                    "temperature": 0.25,
+                    "temperature": 0.15,
                     "response_mime_type": "application/json",
                     "max_output_tokens": 16384,
                 },
@@ -54,17 +78,28 @@ def _json_response(prompt, system):
             raw = (getattr(response, "text", None) or "").strip()
             if not raw:
                 raise ValueError("Gemini તરફથી ખાલી જવાબ મળ્યો. ફરી પ્રયાસ કરો.")
-            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I).strip()
-            if not raw.startswith("{"):
-                first = raw.find("{")
-                last = raw.rfind("}")
-                if first >= 0 and last > first:
-                    raw = raw[first:last + 1]
-            data = json.loads(raw)
-            if not isinstance(data, dict):
-                raise ValueError("Gemini એ યોગ્ય JSON object આપ્યો નથી.")
-            return data
+            try:
+                return _extract_json_object(raw)
+            except (json.JSONDecodeError, ValueError) as parse_error:
+                last_error = parse_error
+                if attempt < max_attempts - 1:
+                    current_prompt = (
+                        prompt
+                        + "\n\nIMPORTANT RETRY: Your previous response was invalid JSON. "
+                          "Return exactly one complete valid JSON object. Escape all newlines "
+                          "inside strings, do not use markdown fences, do not add commentary, "
+                          "and do not leave trailing commas. Keep the response concise enough "
+                          "to finish the JSON object."
+                    )
+                    time.sleep(1 + attempt)
+                    continue
+                raise RuntimeError(
+                    "Gemini એ ત્રણ પ્રયાસ પછી પણ યોગ્ય JSON આપ્યો નથી. "
+                    "Notebook ફરીથી generate કરો; લાંબા chapter માટે topics નાના batchesમાં બનાવો."
+                ) from parse_error
         except Exception as exc:
+            if isinstance(exc, RuntimeError) and "યોગ્ય JSON" in str(exc):
+                raise
             last_error = exc
             message = str(exc).lower()
             transient = any(token in message for token in (
@@ -73,13 +108,12 @@ def _json_response(prompt, system):
                 "client is closed",
             ))
             if transient and attempt < max_attempts - 1:
-                # Short exponential backoff: 2 seconds, then 4 seconds.
                 time.sleep(2 ** (attempt + 1))
                 continue
             if transient:
                 raise RuntimeError(
                     "Gemini server અત્યારે busy છે (temporary 503/429). "
-                    "થોડી મિનિટ પછી ફરી Notebook બનાવો. તમારો chapter/topic selection સાચવાયેલો રહેશે."
+                    "થોડી મિનિટ પછી ફરી Notebook બનાવો."
                 ) from exc
             raise
         finally:
