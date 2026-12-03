@@ -119,6 +119,8 @@ def _inject_css():
     .hp-hero p{color:#d3e7f6!important;margin:0}
     .hp-kicker{color:#5eead4;font-weight:800;letter-spacing:2px;font-size:11px}
     .hp-note{background:#22d3ee12;border:1px solid #22d3ee35;padding:12px;border-radius:12px;margin:8px 0}
+    [data-testid="stSegmentedControl"]{background:rgba(54,217,197,.08);border:1px solid rgba(54,217,197,.35);padding:5px;border-radius:14px}
+    [data-testid="stSegmentedControl"] button{border-radius:10px!important;font-weight:650!important}
     div[data-testid="stMetric"]{background:#0b2043;border:1px solid #22d3ee33;padding:12px;border-radius:14px}
     </style>""", unsafe_allow_html=True)
 
@@ -264,7 +266,7 @@ def render_health_power(st, student_id=None):
         st.write("Record your daily movement. No sensor is needed.")
         with st.form("hp_activity_form", clear_on_submit=True):
             d = st.date_input("Activity date", date.today(), key="hp_act_date")
-            kind = st.selectbox("Activity type", ["Walking", "Cycling", "Outdoor play", "Stretching", "Dance", "Yoga", "Sports", "Other"], key="hp_act_kind")
+            kind = st.segmented_control("Choose activity", ["Walking", "Cycling", "Outdoor play", "Stretching", "Dance", "Yoga", "Sports", "Other"], key="hp_act_kind", default="Walking")
             mins = st.number_input("Duration (minutes)", 1, 300, 15, 5, key="hp_act_mins")
             outdoors = st.checkbox("Outdoor activity", key="hp_act_out")
             submit = st.form_submit_button("Save Activity", use_container_width=True)
@@ -301,12 +303,12 @@ def render_health_power(st, student_id=None):
     # Smart Food
     with tabs[2]:
         st.subheader("🥗 Smart Food Learning")
-        selected = st.selectbox("Food Library", list(FOOD_LIBRARY), key="hp_food_select")
+        selected = st.segmented_control("Explore food category", list(FOOD_LIBRARY), key="hp_food_select", default=list(FOOD_LIBRARY)[0])
         group, detail, tip = FOOD_LIBRARY[selected]
         st.markdown(f"### {selected}"); st.info(f"**Nutrient group:** {group}\n\n{detail}\n\n**Learning tip:** {tip}")
         with st.form("hp_food_form", clear_on_submit=True):
             fd = st.date_input("Entry date", date.today(), key="hp_food_date")
-            meal = st.selectbox("Meal", ["Breakfast","Lunch","Snack","Dinner"], key="hp_food_meal")
+            meal = st.segmented_control("Meal", ["Breakfast","Lunch","Snack","Dinner"], key="hp_food_meal", default="Breakfast")
             note = st.text_input("Optional learning note", max_chars=300, key="hp_food_note")
             sf = st.form_submit_button("Save Food Learning", use_container_width=True)
             if sf:
@@ -351,12 +353,12 @@ def render_health_power(st, student_id=None):
         sound_options = {"Calm Ambient":"memory_booster_ambient.wav", "Soft Nature":"soft_nature.wav", "Focus Background":"focus_background.wav"}
         available = {label: ASSETS_DIR / fname for label,fname in sound_options.items() if (ASSETS_DIR/fname).is_file()}
         if available:
-            chosen = st.selectbox("Sound option", list(available), key="hp_music_sound")
+            chosen = st.segmented_control("Choose your audio", list(available), key="hp_music_sound", default=list(available)[0])
             st.audio(str(available[chosen]))
             st.caption("Use a comfortable volume and take breaks.")
             with st.form("hp_music_log_form", clear_on_submit=True):
                 session_date = st.date_input("Session date", date.today(), key="hp_music_date")
-                duration = st.selectbox("Session duration", [5,10,15,20,25,30], key="hp_music_duration")
+                duration = st.segmented_control("Planned session (minutes)", [5,10,15,20,25,30], key="hp_music_duration", default=10)
                 logmusic = st.form_submit_button("Save Listening Session", use_container_width=True)
                 if logmusic:
                     _save("INSERT INTO music_logs(student_id,log_date,sound_type,duration_minutes,created_at) VALUES(?,?,?,?,?)", (sid,session_date.isoformat(),chosen,int(duration),datetime.now().isoformat(timespec="seconds")))
@@ -377,7 +379,7 @@ def render_health_power(st, student_id=None):
             answers=[]
             for i,(cat,q,opts,correct) in enumerate(MIND_QUESTIONS):
                 st.markdown(f"**Q{i+1}. ({cat}) {q}**")
-                answers.append(st.radio("Select one answer",options=opts,index=None,key=f"hp_mind_answer_{attempt}_{i}",label_visibility="collapsed"))
+                answers.append(st.segmented_control("Choose an answer", options=opts, key=f"hp_mind_answer_{attempt}_{i}", label_visibility="collapsed"))
             submit_test=st.form_submit_button("Submit Practice Test",use_container_width=True,disabled=already_saved)
         if submit_test:
             if any(a is None for a in answers):
@@ -456,3 +458,56 @@ def render_health_power(st, student_id=None):
 
 if __name__ == "__main__":
     render_health_power(st, student_id="local_demo_user")
+
+
+def render_health_teacher_report(st, students):
+    """Read-only staff report for the separate Health Power SQLite store.
+
+    `students` must be rows/dicts from the authenticated app database. This
+    function deliberately exposes no student-facing write controls.
+    """
+    st.markdown("### Health Power · Student Activity Overview")
+    if not students:
+        st.info("No student accounts are available yet.")
+        return
+    _init_db()
+    con = _connect()
+    try:
+        summaries = []
+        for student in students:
+            sid = str(student.get("id", ""))
+            if not sid:
+                continue
+            row = con.execute("""SELECT
+                (SELECT COUNT(*) FROM activity_logs WHERE student_id=?) AS activity_count,
+                (SELECT COALESCE(SUM(minutes),0) FROM activity_logs WHERE student_id=?) AS activity_minutes,
+                (SELECT COUNT(*) FROM sleep_logs WHERE student_id=?) AS sleep_count,
+                (SELECT COUNT(*) FROM food_logs WHERE student_id=?) AS food_count,
+                (SELECT COUNT(*) FROM music_logs WHERE student_id=?) AS music_sessions,
+                (SELECT COUNT(*) FROM mind_skill_logs WHERE student_id=?) AS mind_attempts,
+                (SELECT MAX(created_at) FROM (
+                    SELECT created_at FROM activity_logs WHERE student_id=? UNION ALL
+                    SELECT created_at FROM sleep_logs WHERE student_id=? UNION ALL
+                    SELECT created_at FROM food_logs WHERE student_id=? UNION ALL
+                    SELECT created_at FROM music_logs WHERE student_id=? UNION ALL
+                    SELECT created_at FROM mind_skill_logs WHERE student_id=?
+                )) AS last_activity
+            """, (sid,sid,sid,sid,sid,sid,sid,sid,sid,sid,sid)).fetchone()
+            summaries.append({
+                "Student": student.get("full_name", "Student"),
+                "Class": student.get("grade", ""),
+                "Activity entries": row["activity_count"],
+                "Activity minutes": row["activity_minutes"],
+                "Sleep entries": row["sleep_count"],
+                "Food learning": row["food_count"],
+                "Music sessions saved": row["music_sessions"],
+                "Mind practice attempts": row["mind_attempts"],
+                "Last saved activity": row["last_activity"] or "—",
+            })
+        if summaries:
+            st.dataframe(pd.DataFrame(summaries), use_container_width=True, hide_index=True)
+            st.caption("Read-only summary of saved Health Power records. A music session means a student explicitly saved a session; it does not prove playback completion.")
+        else:
+            st.info("No Health Power records are available.")
+    finally:
+        con.close()
