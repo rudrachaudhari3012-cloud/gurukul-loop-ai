@@ -5,11 +5,12 @@ import json, re
 import streamlit as st
 from google import genai
 
-MODEL = "gemini-3.5-flash-lite"
+MODEL = "gemini-2.5-flash"  # Stable Gemini model; override with GEMINI_MODEL in Streamlit Secrets if needed.
 
 LANG_NAMES = {"English":"English", "ગુજરાતી":"Gujarati", "हिन्दी":"Hindi", "Gujarati":"Gujarati", "Hindi":"Hindi"}
 
-def _client():
+def _get_api_key():
+    """Read the Gemini key without caching a client across Streamlit reruns."""
     try:
         key = st.secrets.get("GEMINI_API_KEY", "")
     except Exception:
@@ -19,15 +20,65 @@ def _client():
         key = os.getenv("GEMINI_API_KEY", "")
     if not key:
         raise ValueError("GEMINI_API_KEY Streamlit Secrets માં ઉમેરો.")
-    return genai.Client(api_key=key)
+    return str(key).strip()
+
 
 def _json_response(prompt, system):
-    response = _client().models.generate_content(
-        model=MODEL, contents=prompt,
-        config={"system_instruction": system, "temperature": 0.25,
-                "response_mime_type":"application/json", "max_output_tokens":8192})
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", (response.text or "").strip(), flags=re.I)
-    return json.loads(raw)
+    """
+    Use a brand-new Gemini client for every request.
+    This prevents a closed client from being reused after Streamlit reruns.
+    """
+    key = _get_api_key()
+    try:
+        model = str(st.secrets.get("GEMINI_MODEL", MODEL)).strip()
+    except Exception:
+        model = MODEL
+    model = model or MODEL
+
+    last_error = None
+    for attempt in range(2):
+        client = None
+        try:
+            client = genai.Client(api_key=key)
+            response = client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config={
+                    "system_instruction": system,
+                    "temperature": 0.25,
+                    "response_mime_type": "application/json",
+                    "max_output_tokens": 16384,
+                },
+            )
+            raw = (getattr(response, "text", None) or "").strip()
+            if not raw:
+                raise ValueError("Gemini તરફથી ખાલી જવાબ મળ્યો. ફરી પ્રયાસ કરો.")
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I).strip()
+            # Recover JSON if the model adds a short sentence around it.
+            if not raw.startswith("{"):
+                first = raw.find("{")
+                last = raw.rfind("}")
+                if first >= 0 and last > first:
+                    raw = raw[first:last + 1]
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError("Gemini એ યોગ્ય JSON object આપ્યો નથી.")
+            return data
+        except Exception as exc:
+            last_error = exc
+            message = str(exc).lower()
+            # A retry uses a completely new client, never the closed instance.
+            if attempt == 0 and ("client has been closed" in message or "client is closed" in message):
+                continue
+            raise
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+    raise RuntimeError(f"Gemini request નિષ્ફળ ગઈ: {last_error}") from last_error
+
 
 def make_concept_map(student_class, subject, chapter, language, topics, profile=None):
     system = "You are an expert school curriculum teacher. Return accurate, student-friendly JSON only. Never invent official syllabus claims."
@@ -39,6 +90,14 @@ Include all supplied topics, group logically, explain prerequisite relationships
     data = _json_response(prompt, system)
     if not isinstance(data.get("nodes"), list) or not data["nodes"]:
         raise ValueError("AI એ યોગ્ય concept map બનાવ્યો નથી. ફરી પ્રયાસ કરો.")
+    data.setdefault("connections", [])
+    if not isinstance(data["connections"], list):
+        data["connections"] = []
+    for node in data["nodes"]:
+        if not isinstance(node, dict):
+            continue
+        for field in ("id", "title", "explanation", "example", "formula", "prerequisite", "practice", "difficulty"):
+            node.setdefault(field, "")
     return data
 
 def make_notebook(student_class, subject, chapter, language, topics, profile=None):
@@ -51,6 +110,17 @@ Make notes comprehensive but clear; use original explanations, include equations
     data = _json_response(prompt, system)
     if not isinstance(data.get("sections"), list) or not data["sections"]:
         raise ValueError("Notebook યોગ્ય રીતે બની નથી. ફરી પ્રયાસ કરો.")
+    for section in data["sections"]:
+        if not isinstance(section, dict):
+            continue
+        for field in ("topic", "explanation", "worked_example", "common_mistake"):
+            section.setdefault(field, "")
+        for field in ("key_points", "formula_or_terms", "quick_recall", "practice_questions"):
+            if not isinstance(section.get(field), list):
+                section[field] = []
+    if not isinstance(data.get("revision_checklist"), list):
+        data["revision_checklist"] = []
+    data.setdefault("chapter_summary", "")
     return data
 
 def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, default_language="English", event_logger=None):
@@ -84,10 +154,18 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
         st.caption("Curriculum reference: NCERT. Confirm chapter titles with the current school textbook.")
         st.markdown("[Official NCERT textbook portal](https://ncert.nic.in/textbook.php)")
     if st.button("Load complete chapter list", type="primary", key="cm_load_chapters"):
-        with st.spinner("Curriculum chapters loading..."):
-            chapters = chapter_fn(grade, subject, edition=edition, board=board)
-            st.session_state["cm_chapters"] = chapters
-            st.session_state["cm_chapter_context"] = f"{grade}|{board}|{subject}|{edition}"
+        try:
+            with st.spinner("Curriculum chapters loading..."):
+                chapters = chapter_fn(grade, subject, edition=edition, board=board)
+                if not isinstance(chapters, list):
+                    chapters = []
+                st.session_state["cm_chapters"] = [str(x) for x in chapters if str(x).strip()]
+                st.session_state["cm_chapter_context"] = f"{grade}|{board}|{subject}|{edition}"
+                st.session_state.pop("cm_topics", None)
+                st.session_state.pop("cm_topic_context", None)
+        except Exception as exc:
+            st.session_state["cm_chapters"] = []
+            st.error(f"Chapter list error: {exc}")
     chapters = st.session_state.get("cm_chapters", [])
     if st.session_state.get("cm_chapter_context") != f"{grade}|{board}|{subject}|{edition}":
         chapters = []
@@ -96,9 +174,16 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
         return
     chapter = st.selectbox("Choose chapter", chapters, key="cm_chapter")
     if st.button("Load chapter topics", key="cm_load_topics"):
-        with st.spinner("Chapter topics loading..."):
-            st.session_state["cm_topics"] = topic_fn(grade, subject, chapter, edition=edition, board=board)
-            st.session_state["cm_topic_context"] = f"{grade}|{board}|{subject}|{chapter}|{edition}"
+        try:
+            with st.spinner("Chapter topics loading..."):
+                loaded_topics = topic_fn(grade, subject, chapter, edition=edition, board=board)
+                if not isinstance(loaded_topics, list):
+                    loaded_topics = []
+                st.session_state["cm_topics"] = [str(x) for x in loaded_topics if str(x).strip()]
+                st.session_state["cm_topic_context"] = f"{grade}|{board}|{subject}|{chapter}|{edition}"
+        except Exception as exc:
+            st.session_state["cm_topics"] = []
+            st.error(f"Chapter topics error: {exc}")
     topics = st.session_state.get("cm_topics", [])
     if st.session_state.get("cm_topic_context") != f"{grade}|{board}|{subject}|{chapter}|{edition}":
         topics = []
@@ -107,7 +192,12 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
         return
     st.markdown("**Chapter topics**")
     st.write(" · ".join(topics))
-    profile = profile_fn(user.get("id")) if profile_fn else {}
+    try:
+        profile = profile_fn(user.get("id")) if profile_fn else {}
+        if not isinstance(profile, dict):
+            profile = {}
+    except Exception:
+        profile = {}
     if st.button("✨ Generate my personalized concept map", type="primary", key="cm_generate"):
         try:
             with st.spinner("તમારા concepts map થઈ રહ્યા છે..."):
