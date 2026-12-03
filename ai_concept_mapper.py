@@ -1,16 +1,15 @@
 """AI Concept Mapper + Notebook for AB SCHOOL LOOP AI.
 Uses the existing Gemini API secret and existing NCERT chapter/topic helpers.
 """
-import json, re, time
+import json, re
 import streamlit as st
 from google import genai
 
-MODEL = "gemini-3.5-flash-lite"  # Current model specified by the Gemini API 404 response.
+MODEL = "gemini-3.5-flash-lite"
 
 LANG_NAMES = {"English":"English", "ગુજરાતી":"Gujarati", "हिन्दी":"Hindi", "Gujarati":"Gujarati", "Hindi":"Hindi"}
 
-def _get_api_key():
-    """Read the Gemini key without caching a client across Streamlit reruns."""
+def _client():
     try:
         key = st.secrets.get("GEMINI_API_KEY", "")
     except Exception:
@@ -20,110 +19,15 @@ def _get_api_key():
         key = os.getenv("GEMINI_API_KEY", "")
     if not key:
         raise ValueError("GEMINI_API_KEY Streamlit Secrets માં ઉમેરો.")
-    return str(key).strip()
-
-
-def _extract_json_object(raw):
-    """Parse a JSON object from Gemini output, tolerating common formatting slips."""
-    raw = (raw or "").strip().lstrip("\ufeff")
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I).strip()
-    first = raw.find("{")
-    if first < 0:
-        raise ValueError("Gemini response did not contain a JSON object.")
-    # Decode the first complete object; this safely ignores any trailing commentary.
-    decoder = json.JSONDecoder()
-    try:
-        data, _ = decoder.raw_decode(raw[first:])
-        if isinstance(data, dict):
-            return data
-    except json.JSONDecodeError:
-        pass
-    # Common model slip: trailing commas before } or ].
-    candidate = raw[first:]
-    candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
-    data = json.loads(candidate)
-    if not isinstance(data, dict):
-        raise ValueError("Gemini did not return a JSON object.")
-    return data
-
+    return genai.Client(api_key=key)
 
 def _json_response(prompt, system):
-    """Call Gemini with retries for temporary errors and malformed JSON output."""
-    key = _get_api_key()
-    try:
-        model = str(st.secrets.get("GEMINI_MODEL", MODEL)).strip()
-    except Exception:
-        model = MODEL
-    model = model or MODEL
-    if model == "gemini-2.5-flash":
-        model = MODEL
-
-    last_error = None
-    max_attempts = 3
-    current_prompt = prompt
-    for attempt in range(max_attempts):
-        client = None
-        try:
-            client = genai.Client(api_key=key)
-            response = client.models.generate_content(
-                model=model,
-                contents=current_prompt,
-                config={
-                    "system_instruction": system,
-                    "temperature": 0.1,
-                    "response_mime_type": "application/json",
-                    "max_output_tokens": 8192,
-                },
-            )
-            raw = (getattr(response, "text", None) or "").strip()
-            if not raw:
-                raise ValueError("Gemini તરફથી ખાલી જવાબ મળ્યો. ફરી પ્રયાસ કરો.")
-            try:
-                return _extract_json_object(raw)
-            except (json.JSONDecodeError, ValueError) as parse_error:
-                last_error = parse_error
-                if attempt < max_attempts - 1:
-                    current_prompt = (
-                        prompt
-                        + "\n\nIMPORTANT RETRY: Your previous response was invalid or incomplete JSON. "
-                          "Return ONE compact, complete, syntactically valid JSON object only. "
-                          "Do not use markdown fences or commentary. Keep every string concise, "
-                          "use short arrays, avoid raw line breaks inside strings, and close all "
-                          "brackets and quotes. Do not exceed the requested schema."
-                    )
-                    time.sleep(1 + attempt)
-                    continue
-                raise RuntimeError(
-                    "Gemini એ ત્રણ પ્રયાસ પછી પણ યોગ્ય JSON આપ્યો નથી. "
-                    "Notebook ફરીથી generate કરો; લાંબા chapter માટે topics નાના batchesમાં બનાવો."
-                ) from parse_error
-        except Exception as exc:
-            if isinstance(exc, RuntimeError) and "યોગ્ય JSON" in str(exc):
-                raise
-            last_error = exc
-            message = str(exc).lower()
-            transient = any(token in message for token in (
-                "503", "unavailable", "high demand", "429", "resource_exhausted",
-                "500", "internal server error", "temporarily", "client has been closed",
-                "client is closed",
-            ))
-            if transient and attempt < max_attempts - 1:
-                time.sleep(2 ** (attempt + 1))
-                continue
-            if transient:
-                raise RuntimeError(
-                    "Gemini server અત્યારે busy છે (temporary 503/429). "
-                    "થોડી મિનિટ પછી ફરી Notebook બનાવો."
-                ) from exc
-            raise
-        finally:
-            if client is not None:
-                try:
-                    client.close()
-                except Exception:
-                    pass
-    raise RuntimeError(f"Gemini request નિષ્ફળ ગઈ: {last_error}") from last_error
-
+    response = _client().models.generate_content(
+        model=MODEL, contents=prompt,
+        config={"system_instruction": system, "temperature": 0.25,
+                "response_mime_type":"application/json", "max_output_tokens":8192})
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", (response.text or "").strip(), flags=re.I)
+    return json.loads(raw)
 
 def make_concept_map(student_class, subject, chapter, language, topics, profile=None):
     system = "You are an expert school curriculum teacher. Return accurate, student-friendly JSON only. Never invent official syllabus claims."
@@ -135,42 +39,19 @@ Include all supplied topics, group logically, explain prerequisite relationships
     data = _json_response(prompt, system)
     if not isinstance(data.get("nodes"), list) or not data["nodes"]:
         raise ValueError("AI એ યોગ્ય concept map બનાવ્યો નથી. ફરી પ્રયાસ કરો.")
-    data.setdefault("connections", [])
-    if not isinstance(data["connections"], list):
-        data["connections"] = []
-    for node in data["nodes"]:
-        if not isinstance(node, dict):
-            continue
-        for field in ("id", "title", "explanation", "example", "formula", "prerequisite", "practice", "difficulty"):
-            node.setdefault(field, "")
     return data
 
 def make_notebook(student_class, subject, chapter, language, topics, profile=None):
-    """Build detailed, original notes in small topic batches to avoid truncation."""
-    lang = LANG_NAMES.get(language, language)
-    system = "You are an excellent NCERT-aligned school teacher and textbook-note author. Return valid JSON only. Write original explanations; never copy textbook passages."
-    sections = []
-    # One topic per request prevents large chapters from overflowing Gemini's JSON response.
-    # The complete notebook is assembled locally after every topic succeeds.
-    batches = [[topic] for topic in topics]
-    for batch_no, batch in enumerate(batches, 1):
-        prompt = f'''Create detailed, easy-to-study notes for these topics from {student_class} {subject}, chapter {chapter}.
-Curriculum edition: NCERT 2025-26. Language: {lang}. Topics in exact order: {json.dumps(batch, ensure_ascii=False)}.
-Student learning context: {json.dumps(profile or {}, ensure_ascii=False)}.
-Return JSON only with {{"sections":[{{"topic":str,"learning_goals":[str],"simple_explanation":str,"detailed_explanation":str,"definitions":[str],"key_points":[str],"formula_or_terms":[str],"step_by_step_method":[str],"worked_examples":[{{"question":str,"solution_steps":[str],"final_answer":str}}],"real_life_connection":str,"common_mistakes":[str],"exam_focus":[str],"practice_questions":[{{"question":str,"answer":str,"difficulty":"Basic|Standard|Challenge"}}],"quick_recall":[str]}}]}}.
-For this ONE topic only: explain from basics to class level in clear, student-friendly detail. Include learning goals, simple and detailed explanations, definitions, key points, formulas with units where relevant, stepwise method/derivation where relevant, 1-2 worked examples, 3-5 practice questions with answers, common mistakes, exam focus and quick recall. Keep each string concise but genuinely explanatory. Return exactly one section in the sections array. No extra keys, markdown, or commentary. Do not invent syllabus facts; use empty lists/strings for irrelevant fields.'''
-        result = _json_response(prompt, system)
-        got = result.get("sections", [])
-        if not isinstance(got, list) or not got:
-            raise ValueError(f"Notebook topic batch {batch_no} was incomplete. Please retry.")
-        sections.extend(got)
-    return {
-        "title": f"{student_class} {subject} | {chapter} — Study Notebook",
-        "intro": f"NCERT 2025-26 aligned original study notes. Topics are explained in sequence, from basic understanding to exam practice. These are learning notes, not reproduced textbook pages.",
-        "sections": sections,
-        "chapter_summary": "\n\n".join([f"{x.get('topic','Topic')}: " + "; ".join(x.get('quick_recall', [])[:3]) for x in sections]),
-        "revision_checklist": [f"I can explain {x.get('topic','this topic')} in my own words" for x in sections] + ["I have revised the key terms and formulas", "I have attempted the practice questions"]
-    }
+    system = "You are a careful textbook-aligned school teacher. Create original notes, not copied textbook passages. Return JSON only."
+    prompt = f"""Create a complete, original student-friendly digital notebook for {student_class}, {subject}, chapter {chapter}.
+Language: {LANG_NAMES.get(language, language)}. Cover every topic/subtopic in this list in order: {json.dumps(topics, ensure_ascii=False)}.
+Learning profile: {json.dumps(profile or {}, ensure_ascii=False)}.
+Return JSON {{\"title\":str,\"intro\":str,\"sections\":[{{\"topic\":str,\"explanation\":str,\"key_points\":[str],\"formula_or_terms\":[str],\"worked_example\":str,\"common_mistake\":str,\"quick_recall\":[str],\"practice_questions\":[str]}}],\"chapter_summary\":str,\"revision_checklist\":[str]}}.
+Make notes comprehensive but clear; use original explanations, include equations only when relevant, no unsupported facts, and cover the full chapter topic list. Never claim exact NCERT wording."""
+    data = _json_response(prompt, system)
+    if not isinstance(data.get("sections"), list) or not data["sections"]:
+        raise ValueError("Notebook યોગ્ય રીતે બની નથી. ફરી પ્રયાસ કરો.")
+    return data
 
 def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, default_language="English", event_logger=None):
     st.markdown("## 🧠 AI Concept Mapper")
@@ -195,7 +76,7 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
         st.warning("Choose a Class 6–12 student account to use the Concept Mapper.")
         return
     subject = st.selectbox("Choose subject", subjects, key="cm_subject")
-    edition = "2025-26"
+    edition = "2026-27"
     if "GSEB" in board:
         st.caption("Curriculum reference: Gujarat State School Textbook Board. Confirm chapter titles with the current school textbook.")
         st.markdown("[Official Gujarat textbook portal](https://gsbstb.online/)")
@@ -203,18 +84,10 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
         st.caption("Curriculum reference: NCERT. Confirm chapter titles with the current school textbook.")
         st.markdown("[Official NCERT textbook portal](https://ncert.nic.in/textbook.php)")
     if st.button("Load complete chapter list", type="primary", key="cm_load_chapters"):
-        try:
-            with st.spinner("Curriculum chapters loading..."):
-                chapters = chapter_fn(grade, subject, edition=edition, board=board)
-                if not isinstance(chapters, list):
-                    chapters = []
-                st.session_state["cm_chapters"] = [str(x) for x in chapters if str(x).strip()]
-                st.session_state["cm_chapter_context"] = f"{grade}|{board}|{subject}|{edition}"
-                st.session_state.pop("cm_topics", None)
-                st.session_state.pop("cm_topic_context", None)
-        except Exception as exc:
-            st.session_state["cm_chapters"] = []
-            st.error(f"Chapter list error: {exc}")
+        with st.spinner("Curriculum chapters loading..."):
+            chapters = chapter_fn(grade, subject, edition=edition, board=board)
+            st.session_state["cm_chapters"] = chapters
+            st.session_state["cm_chapter_context"] = f"{grade}|{board}|{subject}|{edition}"
     chapters = st.session_state.get("cm_chapters", [])
     if st.session_state.get("cm_chapter_context") != f"{grade}|{board}|{subject}|{edition}":
         chapters = []
@@ -223,16 +96,9 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
         return
     chapter = st.selectbox("Choose chapter", chapters, key="cm_chapter")
     if st.button("Load chapter topics", key="cm_load_topics"):
-        try:
-            with st.spinner("Chapter topics loading..."):
-                loaded_topics = topic_fn(grade, subject, chapter, edition=edition, board=board)
-                if not isinstance(loaded_topics, list):
-                    loaded_topics = []
-                st.session_state["cm_topics"] = [str(x) for x in loaded_topics if str(x).strip()]
-                st.session_state["cm_topic_context"] = f"{grade}|{board}|{subject}|{chapter}|{edition}"
-        except Exception as exc:
-            st.session_state["cm_topics"] = []
-            st.error(f"Chapter topics error: {exc}")
+        with st.spinner("Chapter topics loading..."):
+            st.session_state["cm_topics"] = topic_fn(grade, subject, chapter, edition=edition, board=board)
+            st.session_state["cm_topic_context"] = f"{grade}|{board}|{subject}|{chapter}|{edition}"
     topics = st.session_state.get("cm_topics", [])
     if st.session_state.get("cm_topic_context") != f"{grade}|{board}|{subject}|{chapter}|{edition}":
         topics = []
@@ -241,12 +107,7 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
         return
     st.markdown("**Chapter topics**")
     st.write(" · ".join(topics))
-    try:
-        profile = profile_fn(user.get("id")) if profile_fn else {}
-        if not isinstance(profile, dict):
-            profile = {}
-    except Exception:
-        profile = {}
+    profile = profile_fn(user.get("id")) if profile_fn else {}
     if st.button("✨ Generate my personalized concept map", type="primary", key="cm_generate"):
         try:
             with st.spinner("તમારા concepts map થઈ રહ્યા છે..."):
@@ -261,8 +122,22 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
     if data and st.session_state.get("cm_map_key") == key:
         st.subheader(data.get("chapter_title", chapter))
         st.info(data.get("overview", ""))
+        map_view = st.radio(
+            "Choose your learning map",
+            ["Detailed Concept Map", "⚡ Rapid Revision Map"],
+            horizontal=True,
+            key="cm_map_view",
+            help="Rapid Revision Map compresses every generated concept into a quick visual scan for last-minute revision.",
+        )
+        rapid_view = map_view == "⚡ Rapid Revision Map"
+        if rapid_view:
+            st.markdown("#### ⚡ One-look chapter revision")
+            st.caption("Scan the connected map first, then use the quick-recall table below. It is a revision aid, not a replacement for learning the full explanation.")
         # Graphviz is native to Streamlit and creates an actual connected visual map.
-        graph = ["digraph ConceptMap {", 'graph [bgcolor="transparent", rankdir=TB, nodesep="0.45", ranksep="0.65"];', 'node [shape=box, style="rounded,filled", fillcolor="#10233B", color="#36D9C5", fontcolor="white", fontname="Arial", margin="0.18,0.12"];', 'edge [color="#168DFF", fontcolor="#9B7BFF", fontname="Arial"];']
+        if rapid_view:
+            graph = ["digraph ConceptMap {", 'graph [bgcolor="transparent", rankdir=LR, nodesep="0.28", ranksep="0.42", splines=ortho];', 'node [shape=box, style="rounded,filled", fillcolor="#10233B", color="#36D9C5", fontcolor="white", fontname="Arial", fontsize=10, margin="0.13,0.09"];', 'edge [color="#168DFF", fontcolor="#9B7BFF", fontname="Arial", fontsize=8, arrowsize=0.7];']
+        else:
+            graph = ["digraph ConceptMap {", 'graph [bgcolor="transparent", rankdir=TB, nodesep="0.45", ranksep="0.65"];', 'node [shape=box, style="rounded,filled", fillcolor="#10233B", color="#36D9C5", fontcolor="white", fontname="Arial", margin="0.18,0.12"];', 'edge [color="#168DFF", fontcolor="#9B7BFF", fontname="Arial"];']
         node_ids = set()
         for index, node in enumerate(data.get("nodes", []), 1):
             raw_id = str(node.get("id", f"node_{index}"))
@@ -271,7 +146,21 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
             node_ids.add(nid)
             node["_safe_id"] = nid
             title = str(node.get("title", nid))
-            graph.append(f"{json.dumps(nid)} [label={json.dumps(title, ensure_ascii=False)}];")
+            if rapid_view:
+                # Keep the node short enough to scan quickly while preserving the core idea.
+                idea = re.sub(r"\s+", " ", str(node.get("explanation", ""))).strip()
+                idea = idea[:105] + ("…" if len(idea) > 105 else "")
+                formula = re.sub(r"\s+", " ", str(node.get("formula", ""))).strip()
+                formula = formula[:65] + ("…" if len(formula) > 65 else "")
+                label_parts = [title]
+                if idea:
+                    label_parts.append(idea)
+                if formula:
+                    label_parts.append("Key: " + formula)
+                label = "\n".join(label_parts)
+            else:
+                label = title
+            graph.append(f"{json.dumps(nid)} [label={json.dumps(label, ensure_ascii=False)}];")
         raw_to_safe = {str(n.get("id", f"node_{i}")): n.get("_safe_id") for i, n in enumerate(data.get("nodes", []), 1)}
         for edge in data.get("connections", []):
             a = raw_to_safe.get(str(edge.get("from", "")))
@@ -281,13 +170,36 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
                 graph.append(f"{json.dumps(a)} -> {json.dumps(b)} [label={json.dumps(label, ensure_ascii=False)}];")
         graph.append("}")
         st.graphviz_chart("\n".join(graph), use_container_width=True)
-        for i, node in enumerate(data.get("nodes", []), 1):
-            with st.expander(f"{i}. {node.get('title','Concept')} · {node.get('difficulty','Core')}"):
-                st.write(node.get("explanation", ""))
-                if node.get("formula"): st.markdown(f"**Formula / Key terms:** {node['formula']}")
-                if node.get("prerequisite"): st.markdown(f"**Prerequisite:** {node['prerequisite']}")
-                if node.get("example"): st.markdown(f"**Example:** {node['example']}")
-                if node.get("practice"): st.markdown(f"**Try this:** {node['practice']}")
+        if rapid_view:
+            quick_rows = []
+            for node in data.get("nodes", []):
+                quick_rows.append({
+                    "Concept": str(node.get("title", "Concept")),
+                    "Remember": re.sub(r"\s+", " ", str(node.get("explanation", ""))).strip(),
+                    "Formula / Keywords": str(node.get("formula", "")),
+                    "Example cue": str(node.get("example", "")),
+                })
+            if quick_rows:
+                st.markdown("#### Quick-recall sheet")
+                st.dataframe(quick_rows, use_container_width=True, hide_index=True)
+                revision_lines = [f"# {data.get('chapter_title', chapter)} — Rapid Revision", str(data.get("overview", ""))]
+                for row in quick_rows:
+                    revision_lines.extend([f"## {row['Concept']}", f"**Remember:** {row['Remember']}", f"**Formula / Keywords:** {row['Formula / Keywords']}", f"**Example cue:** {row['Example cue']}"])
+                st.download_button(
+                    "Download Rapid Revision Sheet",
+                    "\n\n".join(revision_lines).encode("utf-8"),
+                    file_name="rapid_revision_map.md",
+                    mime="text/markdown",
+                    key="cm_download_rapid_revision",
+                )
+        else:
+            for i, node in enumerate(data.get("nodes", []), 1):
+                with st.expander(f"{i}. {node.get('title','Concept')} · {node.get('difficulty','Core')}"):
+                    st.write(node.get("explanation", ""))
+                    if node.get("formula"): st.markdown(f"**Formula / Key terms:** {node['formula']}")
+                    if node.get("prerequisite"): st.markdown(f"**Prerequisite:** {node['prerequisite']}")
+                    if node.get("example"): st.markdown(f"**Example:** {node['example']}")
+                    if node.get("practice"): st.markdown(f"**Try this:** {node['practice']}")
     st.divider()
     st.markdown("### 📒 Chapter Notebook")
     if st.button("Create complete chapter notebook", key="cm_make_notebook"):
@@ -301,111 +213,29 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
             st.error(f"Notebook error: {exc}")
     book = st.session_state.get("cm_notebook_result")
     if book and st.session_state.get("cm_notebook_key") == key:
-        st.markdown("<div style='padding:22px;border-radius:18px;background:linear-gradient(120deg,#101d3b,#183b62);border:1px solid #398bff;color:#f5f8ff'><div style='font-size:12px;letter-spacing:2px;color:#73e6d5'>AB SCHOOL LOOP AI · DIGITAL STUDY EDITION</div><h2 style='margin:8px 0;color:#fff'>📘 {}</h2><div style='color:#d5e7ff'>NCERT 2025-26 · Topic-wise detailed learning notes · {} topics</div></div>".format(book.get("title", chapter), len(book.get("sections", []))), unsafe_allow_html=True)
-        st.caption(book.get("intro", ""))
-        st.progress(1.0, text=f"Notebook ready · {len(book.get('sections', []))} topic sections")
+        st.subheader(book.get("title", chapter))
+        st.write(book.get("intro", ""))
         for i, sec in enumerate(book.get("sections", []), 1):
-            with st.expander(f"📖 {i:02d} · {sec.get('topic','Topic')}", expanded=(i == 1)):
-                if sec.get("learning_goals"):
-                    st.markdown("#### 🎯 What you will learn")
-                    for v in sec["learning_goals"]: st.markdown(f"- {v}")
-                st.markdown("#### 💡 Understand it simply")
-                st.write(sec.get("simple_explanation", ""))
-                st.markdown("#### 📚 Detailed explanation")
-                st.write(sec.get("detailed_explanation", ""))
-                for label, field in [("Definitions & important terms","definitions"),("Key points","key_points"),("Formula / symbols / units","formula_or_terms"),("Step-by-step method / derivation","step_by_step_method")]:
-                    vals = sec.get(field, [])
+            with st.expander(f"Page {i} · {sec.get('topic','Topic')}", expanded=(i==1)):
+                st.write(sec.get("explanation", ""))
+                for label, field in [("Key points","key_points"),("Formula / Terms","formula_or_terms"),("Quick recall","quick_recall"),("Practice","practice_questions")]:
+                    vals=sec.get(field, [])
                     if vals:
-                        st.markdown(f"#### {label}")
+                        st.markdown(f"**{label}**")
                         for val in vals: st.markdown(f"- {val}")
-                for j, ex in enumerate(sec.get("worked_examples", []), 1):
-                    st.markdown(f"#### ✍️ Worked example {j}")
-                    st.markdown(f"**Question:** {ex.get('question','')}")
-                    for step in ex.get("solution_steps", []): st.markdown(f"- {step}")
-                    st.success(f"Answer: {ex.get('final_answer','')}")
-                if sec.get("real_life_connection"):
-                    st.info(f"🌍 Real-life connection: {sec['real_life_connection']}")
-                for label, field in [("⚠️ Common mistakes","common_mistakes"),("🎓 Exam focus","exam_focus"),("⚡ Quick recall","quick_recall")]:
-                    vals = sec.get(field, [])
-                    if vals:
-                        st.markdown(f"#### {label}")
-                        for val in vals: st.markdown(f"- {val}")
-                if sec.get("practice_questions"):
-                    st.markdown("#### 📝 Practice with answers")
-                    for j, q in enumerate(sec["practice_questions"], 1):
-                        with st.container(border=True):
-                            st.markdown(f"**Q{j}. {q.get('question','')}**")
-                            st.caption(f"{q.get('difficulty','Standard')} · Answer: {q.get('answer','')}")
-        st.markdown("### 🧠 Complete chapter recap")
+                if sec.get("worked_example"): st.markdown(f"**Worked example:** {sec['worked_example']}")
+                if sec.get("common_mistake"): st.warning(sec["common_mistake"])
+        st.markdown("### Chapter summary")
         st.write(book.get("chapter_summary", ""))
-        st.markdown("### ✅ Revision checklist")
         for item in book.get("revision_checklist", []): st.markdown(f"- [ ] {item}")
-        st.download_button("⬇️ Download complete notebook (Markdown)", _notebook_md(book).encode("utf-8"), file_name="AB_School_Loop_AI_Chapter_Notes.md", mime="text/markdown", use_container_width=True)
-        try:
-            pdf_bytes = _notebook_pdf(book, grade, subject, chapter)
-            st.download_button("📄 Download premium PDF notebook", pdf_bytes, file_name="AB_School_Loop_AI_Chapter_Notes.pdf", mime="application/pdf", use_container_width=True)
-        except Exception as pdf_error:
-            st.caption(f"PDF export unavailable: {pdf_error}. Markdown download is available.")
+        st.download_button("Download notebook (Markdown)", _notebook_md(book).encode("utf-8"), file_name="chapter_notebook.md", mime="text/markdown")
 
 def _notebook_md(book):
-    lines = [f"# {book.get('title','Chapter Notebook')}", book.get("intro", "")]
+    lines=[f"# {book.get('title','Chapter Notebook')}", book.get("intro","")]
     for sec in book.get("sections", []):
-        lines += [f"## {sec.get('topic','Topic')}", "### Learning goals"] + [f"- {x}" for x in sec.get("learning_goals", [])]
-        lines += ["### Simple explanation", sec.get("simple_explanation", ""), "### Detailed explanation", sec.get("detailed_explanation", "")]
-        for field, label in [("definitions","Definitions"),("key_points","Key points"),("formula_or_terms","Formula / terms"),("step_by_step_method","Step-by-step method"),("common_mistakes","Common mistakes"),("exam_focus","Exam focus"),("quick_recall","Quick recall")]:
-            lines += [f"### {label}"] + [f"- {x}" for x in sec.get(field, [])]
-        for j, ex in enumerate(sec.get("worked_examples", []), 1):
-            lines += [f"### Worked example {j}", f"**Question:** {ex.get('question','')}"] + [f"- {x}" for x in ex.get("solution_steps", [])] + [f"**Answer:** {ex.get('final_answer','')}"]
-        if sec.get("real_life_connection"): lines += ["### Real-life connection", sec["real_life_connection"]]
-        lines += ["### Practice questions"] + [f"- {q.get('question','')}\n  Answer: {q.get('answer','')}" for q in sec.get("practice_questions", [])]
-    lines += ["## Complete chapter recap", book.get("chapter_summary", ""), "## Revision checklist"] + [f"- [ ] {x}" for x in book.get("revision_checklist", [])]
+        lines += [f"## {sec.get('topic','Topic')}", sec.get("explanation","")]
+        for field,label in [("key_points","Key points"),("formula_or_terms","Formula / Terms"),("quick_recall","Quick recall"),("practice_questions","Practice")]:
+            lines += [f"### {label}"] + [f"- {x}" for x in sec.get(field,[])]
+        lines += [f"**Worked example:** {sec.get('worked_example','')}", f"**Common mistake:** {sec.get('common_mistake','')}"]
+    lines += ["## Summary",book.get("chapter_summary","")]
     return "\n\n".join(lines)
-
-
-def _notebook_pdf(book, grade, subject, chapter):
-    """Create a clean, multi-page A4 PDF; pages flow naturally with topic headings."""
-    from io import BytesIO
-    from reportlab.lib import colors
-    from reportlab.lib.enums import TA_CENTER
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.units import mm
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, KeepTogether
-    from xml.sax.saxutils import escape
-    buffer = BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=18*mm, leftMargin=18*mm, topMargin=20*mm, bottomMargin=18*mm, title=book.get("title", chapter), author="AB SCHOOL LOOP AI")
-    base = getSampleStyleSheet()
-    styles = {
-      "cover": ParagraphStyle("Cover", parent=base["Title"], fontName="Helvetica-Bold", fontSize=23, leading=29, textColor=colors.HexColor("#142B50"), alignment=TA_CENTER, spaceAfter=14),
-      "sub": ParagraphStyle("Sub", parent=base["Normal"], fontSize=10, leading=15, textColor=colors.HexColor("#52647A"), alignment=TA_CENTER, spaceAfter=8),
-      "h1": ParagraphStyle("H1x", parent=base["Heading1"], fontSize=17, leading=22, textColor=colors.HexColor("#145B91"), spaceBefore=12, spaceAfter=9),
-      "h2": ParagraphStyle("H2x", parent=base["Heading2"], fontSize=11, leading=15, textColor=colors.HexColor("#087F80"), spaceBefore=8, spaceAfter=4),
-      "body": ParagraphStyle("Bodyx", parent=base["BodyText"], fontSize=9.5, leading=14, textColor=colors.HexColor("#26364A"), spaceAfter=6),
-      "small": ParagraphStyle("Smallx", parent=base["BodyText"], fontSize=8.5, leading=12, textColor=colors.HexColor("#42536A"), spaceAfter=4),
-    }
-    story = [Spacer(1, 30*mm), Paragraph("AB SCHOOL LOOP AI", styles["sub"]), Paragraph(escape(book.get("title", "Chapter Notebook")), styles["cover"]), Paragraph(f"{escape(grade)} · {escape(subject)} · {escape(chapter)}", styles["sub"]), Spacer(1, 8*mm), Paragraph("NCERT 2025-26 aligned · Original topic-wise study notes", styles["sub"]), Spacer(1, 12*mm), Paragraph(escape(book.get("intro", "")), styles["body"]), PageBreak()]
-    def add(label, value, style="body"):
-        if value:
-            story.append(Paragraph(escape(str(label)), styles["h2"]))
-            story.append(Paragraph(escape(str(value)).replace("\n", "<br/>"), styles[style]))
-    def bullets(label, vals):
-        if vals:
-            story.append(Paragraph(escape(label), styles["h2"]))
-            for val in vals: story.append(Paragraph("• " + escape(str(val)).replace("\n", "<br/>"), styles["body"]))
-    for i, sec in enumerate(book.get("sections", []), 1):
-        story.append(Paragraph(f"Topic {i:02d}: {escape(str(sec.get('topic','Topic')))}", styles["h1"]))
-        add("Simple explanation", sec.get("simple_explanation")); add("Detailed explanation", sec.get("detailed_explanation"))
-        bullets("Learning goals", sec.get("learning_goals", [])); bullets("Definitions", sec.get("definitions", [])); bullets("Key points", sec.get("key_points", [])); bullets("Formula / terms", sec.get("formula_or_terms", [])); bullets("Step-by-step method", sec.get("step_by_step_method", []))
-        for j, ex in enumerate(sec.get("worked_examples", []), 1):
-            add(f"Worked example {j} · Question", ex.get("question")); bullets("Solution steps", ex.get("solution_steps", [])); add("Final answer", ex.get("final_answer"))
-        add("Real-life connection", sec.get("real_life_connection")); bullets("Common mistakes", sec.get("common_mistakes", [])); bullets("Exam focus", sec.get("exam_focus", [])); bullets("Practice questions", [f"{q.get('question','')} | Answer: {q.get('answer','')}" for q in sec.get("practice_questions", [])]); bullets("Quick recall", sec.get("quick_recall", []))
-    story.append(Paragraph("Complete chapter recap", styles["h1"])); add("Summary", book.get("chapter_summary")); bullets("Revision checklist", book.get("revision_checklist", []))
-    def footer(canvas, document):
-        canvas.saveState(); w, h = A4
-        canvas.setStrokeColor(colors.HexColor("#D9E5F2")); canvas.line(18*mm, 13*mm, w-18*mm, 13*mm)
-        canvas.setFont("Helvetica", 8); canvas.setFillColor(colors.HexColor("#64748B"))
-        canvas.drawString(18*mm, 8*mm, "AB SCHOOL LOOP AI · Study Notebook")
-        canvas.drawRightString(w-18*mm, 8*mm, f"Page {document.page}")
-        canvas.restoreState()
-    doc.build(story, onFirstPage=footer, onLaterPages=footer)
-    return buffer.getvalue()
