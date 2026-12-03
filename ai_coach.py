@@ -230,28 +230,39 @@ def _generate_curriculum_list(prompt, api_key=None, field_name="items"):
     )
 
 
-def generate_ncert_chapters(student_class, subject, api_key=None, edition="2025-26"):
+def generate_ncert_chapters(student_class, subject, api_key=None, edition="2025-26", board="NCERT"):
     """Return the complete ordered chapter list for the requested NCERT class/subject."""
+    board_name = str(board or "NCERT").strip()
+    if "GSEB" in board_name.upper() or "GUJARAT" in board_name.upper():
+        curriculum = "Gujarat State Board (GSEB/GCERT) textbook"
+    else:
+        curriculum = "NCERT textbook"
     prompt = f"""You are building a complete school curriculum navigation list.
 Return ONLY valid JSON in this exact shape: {{"chapters":["Chapter 1 title","Chapter 2 title"]}}.
-Task: list EVERY chapter in the official NCERT textbook for academic session {edition}, {student_class}, subject {subject}.
+Task: list EVERY chapter in the official {curriculum} for academic session {edition}, {student_class}, subject {subject}.
 Requirements:
 - Enumerate the entire textbook from the first chapter to the last chapter.
 - Do NOT return only sample chapters, popular chapters, selected chapters, or the first three chapters.
 - Do NOT truncate the list. Include every chapter that appears in the contents/index for this class, subject and edition.
 - Preserve official chapter titles and textbook order. Include chapter numbers in the strings when useful to preserve order.
 - Do not mix chapters from another class, subject, board, or academic session.
-- Do not invent chapters. If this subject is not an NCERT textbook for this class/session or cannot be identified reliably, return {{"chapters":[]}}.
+- Do not invent chapters. If this subject is not offered for this class/session or cannot be identified reliably, return {{"chapters":[]}}.
+- If the official book cannot be verified, return an empty list rather than guessing.
 - Before returning JSON, check that the list reaches the final chapter in the book's contents.
 """
     return _generate_curriculum_list(prompt, api_key, "chapters")
 
 
-def generate_ncert_topics(student_class, subject, chapter, api_key=None, edition="2025-26"):
+def generate_ncert_topics(student_class, subject, chapter, api_key=None, edition="2025-26", board="NCERT"):
     """Return all meaningful section/topic headings for one selected chapter."""
+    board_name = str(board or "NCERT").strip()
+    if "GSEB" in board_name.upper() or "GUJARAT" in board_name.upper():
+        curriculum = "Gujarat State Board (GSEB/GCERT)"
+    else:
+        curriculum = "NCERT"
     prompt = f"""You are building a complete chapter topic navigation list for students.
 Return ONLY valid JSON in this exact shape: {{"topics":["Topic 1","Topic 2"]}}.
-Textbook: NCERT {edition}; {student_class}; subject {subject}; chapter {chapter}.
+Textbook: {curriculum} {edition}; {student_class}; subject {subject}; chapter {chapter}.
 Requirements:
 - List ALL main topics, subtopics, section headings and teachable concepts that belong to this chapter.
 - Follow the chapter's natural textbook order from beginning to end; do not stop after a few examples.
@@ -259,6 +270,7 @@ Requirements:
 - Keep each item concise and suitable for a student selection menu.
 - Do not include topics from other chapters or invent unsupported headings.
 - If the exact chapter cannot be identified reliably, return {{"topics":[]}}.
+- If the official textbook contents cannot be verified, return an empty list rather than guessing.
 - Check that the final topics cover the complete chapter, not just its opening section.
 """
     return _generate_curriculum_list(prompt, api_key, "topics")
