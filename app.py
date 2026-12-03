@@ -1174,13 +1174,13 @@ if page == T["concept_mapper"]:
         api_key = _concept_gemini_key()
         if not api_key:
             raise ValueError("GEMINI_API_KEY Streamlit Secrets માં ઉમેરો.")
-        return generate_ncert_chapters(student_class, subject, api_key, edition)
+        return generate_ncert_chapters(student_class, subject, api_key, edition, board=board)
 
     def _concept_topics(student_class, subject, chapter, edition="2025-26", board=None):
         api_key = _concept_gemini_key()
         if not api_key:
             raise ValueError("GEMINI_API_KEY Streamlit Secrets માં ઉમેરો.")
-        return generate_ncert_topics(student_class, subject, chapter, api_key, edition)
+        return generate_ncert_topics(student_class, subject, chapter, api_key, edition, board=board)
 
     def _concept_profile(student_id):
         with db() as conn:
