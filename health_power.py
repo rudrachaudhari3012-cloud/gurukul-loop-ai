@@ -355,14 +355,27 @@ def render_health_power(st, student_id=None):
         if available:
             chosen = st.segmented_control("Choose your audio", list(available), key="hp_music_sound", default=list(available)[0])
             st.audio(str(available[chosen]))
-            st.caption("Use a comfortable volume and take breaks.")
-            with st.form("hp_music_log_form", clear_on_submit=True):
-                session_date = st.date_input("Session date", date.today(), key="hp_music_date")
-                duration = st.segmented_control("Planned session (minutes)", [5,10,15,20,25,30], key="hp_music_duration", default=10)
-                logmusic = st.form_submit_button("Save Listening Session", use_container_width=True)
-                if logmusic:
-                    _save("INSERT INTO music_logs(student_id,log_date,sound_type,duration_minutes,created_at) VALUES(?,?,?,?,?)", (sid,session_date.isoformat(),chosen,int(duration),datetime.now().isoformat(timespec="seconds")))
-                    st.success("Listening session saved."); st.rerun()
+            st.caption("Use a comfortable volume and take breaks. Start a session before listening, then finish it to save the elapsed time to your report.")
+            music_session_key = f"hp_music_session_{sid}"
+            running_session = st.session_state.get(music_session_key)
+            if not running_session:
+                if st.button("▶ Start Listening Session", use_container_width=True, key=f"hp_music_start_{sid}"):
+                    st.session_state[music_session_key] = {"sound": chosen, "started_at": datetime.now().isoformat(timespec="seconds")}
+                    st.success("Session started. Finish the session when you are done listening.")
+                    st.rerun()
+            else:
+                st.info(f"Session running · {running_session.get('sound', 'Audio')}")
+                if st.button("■ Finish & Auto-save Session", type="primary", use_container_width=True, key=f"hp_music_finish_{sid}"):
+                    try:
+                        started = datetime.fromisoformat(running_session["started_at"])
+                        elapsed_seconds = max(0, (datetime.now() - started).total_seconds())
+                        elapsed_minutes = max(1, int(round(elapsed_seconds / 60)))
+                        _save("INSERT INTO music_logs(student_id,log_date,sound_type,duration_minutes,created_at) VALUES(?,?,?,?,?)", (sid,date.today().isoformat(),running_session.get("sound", chosen),elapsed_minutes,datetime.now().isoformat(timespec="seconds")))
+                        st.session_state.pop(music_session_key, None)
+                        st.success(f"Listening session saved automatically: {elapsed_minutes} minute(s).")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Could not save listening session: {exc}")
         else:
             st.warning("Audio files could not be generated. Reload the app or check the deployment logs.")
         if not music.empty: st.dataframe(music.rename(columns={"log_date":"Date","sound_type":"Sound","duration_minutes":"Minutes"}),use_container_width=True,hide_index=True)
@@ -503,7 +516,7 @@ def render_health_teacher_report(st, students):
             })
         if summaries:
             st.dataframe(pd.DataFrame(summaries), use_container_width=True, hide_index=True)
-            st.caption("Read-only summary of saved Health Power records. A music session means a student explicitly saved a session; it does not prove playback completion.")
+            st.caption("Read-only summary of saved Health Power records. Music duration is measured between the student pressing Start and Finish; it does not verify audio playback continuously.")
         else:
             st.info("No Health Power records are available.")
     finally:
