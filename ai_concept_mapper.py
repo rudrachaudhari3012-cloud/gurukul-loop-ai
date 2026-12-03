@@ -53,35 +53,55 @@ Make notes comprehensive but clear; use original explanations, include equations
         raise ValueError("Notebook યોગ્ય રીતે બની નથી. ફરી પ્રયાસ કરો.")
     return data
 
-def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None):
+def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, default_language="English", event_logger=None):
     st.markdown("## 🧠 AI Concept Mapper")
     st.caption("Class → Subject → Chapter → Language → Personalized Concept Map + Notebook")
     grade = user.get("grade") or "Class 9"
     if grade == "Not applicable":
         st.warning("Concept Mapper માટે વિદ્યાર્થીનું ધોરણ profile માં પસંદ હોવું જરૂરી છે.")
         return
-    lang = st.selectbox("Learning language", ["English", "ગુજરાતી", "हिन्दी"], key="cm_lang")
+    lang = default_language if default_language in ("English", "ગુજરાતી", "हिन्दी") else "English"
+    st.caption(f"Learning language: {lang} · Set it from the website language selector.")
+    board = st.selectbox("Curriculum / Board", ["GSEB / GCERT", "NCERT / CBSE"], key="cm_board")
     subjects_by_class = {
-      "Class 9":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
-      "Class 10":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
-      "Class 11":["Physics","Chemistry","Mathematics","Biology","English"],
-      "Class 12":["Physics","Chemistry","Mathematics","Biology","English"]}
-    subjects = subjects_by_class.get(grade, ["Mathematics","Science","English"])
+      "Class 6":["Mathematics","Science","Social Science","English","Gujarati","Hindi","Sanskrit"],
+      "Class 7":["Mathematics","Science","Social Science","English","Gujarati","Hindi","Sanskrit"],
+      "Class 8":["Mathematics","Science","Social Science","English","Gujarati","Hindi","Sanskrit"],
+      "Class 9":["Mathematics","Science","Social Science","English","Gujarati","Hindi","Sanskrit"],
+      "Class 10":["Mathematics","Science","Social Science","English","Gujarati","Hindi","Sanskrit"],
+      "Class 11":["Physics","Chemistry","Mathematics","Biology","English","Gujarati","Accountancy","Economics","Statistics","Business Studies","Computer Science"],
+      "Class 12":["Physics","Chemistry","Mathematics","Biology","English","Gujarati","Accountancy","Economics","Statistics","Business Studies","Computer Science"]}
+    subjects = subjects_by_class.get(grade, [])
+    if not subjects:
+        st.warning("Choose a Class 6–12 student account to use the Concept Mapper.")
+        return
     subject = st.selectbox("Choose subject", subjects, key="cm_subject")
-    edition = "2025-26"
+    edition = "2026-27"
+    if "GSEB" in board:
+        st.caption("Curriculum reference: Gujarat State School Textbook Board. Confirm chapter titles with the current school textbook.")
+        st.markdown("[Official Gujarat textbook portal](https://gsbstb.online/)")
+    else:
+        st.caption("Curriculum reference: NCERT. Confirm chapter titles with the current school textbook.")
+        st.markdown("[Official NCERT textbook portal](https://ncert.nic.in/textbook.php)")
     if st.button("Load complete chapter list", type="primary", key="cm_load_chapters"):
         with st.spinner("Curriculum chapters loading..."):
-            chapters = chapter_fn(grade, subject, edition=edition)
+            chapters = chapter_fn(grade, subject, edition=edition, board=board)
             st.session_state["cm_chapters"] = chapters
+            st.session_state["cm_chapter_context"] = f"{grade}|{board}|{subject}|{edition}"
     chapters = st.session_state.get("cm_chapters", [])
+    if st.session_state.get("cm_chapter_context") != f"{grade}|{board}|{subject}|{edition}":
+        chapters = []
     if not chapters:
         st.info("પહેલા chapter list load કરો.")
         return
     chapter = st.selectbox("Choose chapter", chapters, key="cm_chapter")
     if st.button("Load chapter topics", key="cm_load_topics"):
         with st.spinner("Chapter topics loading..."):
-            st.session_state["cm_topics"] = topic_fn(grade, subject, chapter, edition=edition)
+            st.session_state["cm_topics"] = topic_fn(grade, subject, chapter, edition=edition, board=board)
+            st.session_state["cm_topic_context"] = f"{grade}|{board}|{subject}|{chapter}|{edition}"
     topics = st.session_state.get("cm_topics", [])
+    if st.session_state.get("cm_topic_context") != f"{grade}|{board}|{subject}|{chapter}|{edition}":
+        topics = []
     if not topics:
         st.info("Chapter પસંદ કર્યા પછી topics load કરો.")
         return
@@ -92,23 +112,34 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None):
         try:
             with st.spinner("તમારા concepts map થઈ રહ્યા છે..."):
                 st.session_state["cm_map_result"] = make_concept_map(grade, subject, chapter, lang, topics, profile)
-                st.session_state["cm_map_key"] = f"{user.get('id')}|{grade}|{subject}|{chapter}|{lang}"
+                st.session_state["cm_map_key"] = f"{user.get('id')}|{grade}|{board}|{subject}|{chapter}|{lang}"
+                if event_logger:
+                    event_logger("concept_map_generated", subject, chapter, f"Language: {lang}; nodes: {len(st.session_state['cm_map_result'].get('nodes', []))}")
         except Exception as exc:
             st.error(f"Concept map error: {exc}")
     data = st.session_state.get("cm_map_result")
-    key = f"{user.get('id')}|{grade}|{subject}|{chapter}|{lang}"
+    key = f"{user.get('id')}|{grade}|{board}|{subject}|{chapter}|{lang}"
     if data and st.session_state.get("cm_map_key") == key:
         st.subheader(data.get("chapter_title", chapter))
         st.info(data.get("overview", ""))
         # Graphviz is native to Streamlit and creates an actual connected visual map.
         graph = ["digraph ConceptMap {", 'graph [bgcolor="transparent", rankdir=TB, nodesep="0.45", ranksep="0.65"];', 'node [shape=box, style="rounded,filled", fillcolor="#10233B", color="#36D9C5", fontcolor="white", fontname="Arial", margin="0.18,0.12"];', 'edge [color="#168DFF", fontcolor="#9B7BFF", fontname="Arial"];']
-        for node in data.get("nodes", []):
-            nid = str(node.get("id", node.get("title", "node"))).replace('"','')
-            title = str(node.get("title", nid)).replace('"','')
-            graph.append(f'"{nid}" [label="{title}"];')
+        node_ids = set()
+        for index, node in enumerate(data.get("nodes", []), 1):
+            raw_id = str(node.get("id", f"node_{index}"))
+            nid = re.sub(r"[^A-Za-z0-9_]", "_", raw_id) or f"node_{index}"
+            if nid in node_ids: nid = f"{nid}_{index}"
+            node_ids.add(nid)
+            node["_safe_id"] = nid
+            title = str(node.get("title", nid))
+            graph.append(f"{json.dumps(nid)} [label={json.dumps(title, ensure_ascii=False)}];")
+        raw_to_safe = {str(n.get("id", f"node_{i}")): n.get("_safe_id") for i, n in enumerate(data.get("nodes", []), 1)}
         for edge in data.get("connections", []):
-            a=str(edge.get("from", "")).replace('"',''); b=str(edge.get("to", "")).replace('"',''); label=str(edge.get("label", "")).replace('"','')
-            graph.append(f'"{a}" -> "{b}" [label="{label}"];')
+            a = raw_to_safe.get(str(edge.get("from", "")))
+            b = raw_to_safe.get(str(edge.get("to", "")))
+            if a and b:
+                label = str(edge.get("label", ""))
+                graph.append(f"{json.dumps(a)} -> {json.dumps(b)} [label={json.dumps(label, ensure_ascii=False)}];")
         graph.append("}")
         st.graphviz_chart("\n".join(graph), use_container_width=True)
         for i, node in enumerate(data.get("nodes", []), 1):
@@ -125,6 +156,8 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None):
             with st.spinner("તમારી chapter notebook તૈયાર થઈ રહી છે..."):
                 st.session_state["cm_notebook_result"] = make_notebook(grade, subject, chapter, lang, topics, profile)
                 st.session_state["cm_notebook_key"] = key
+                if event_logger:
+                    event_logger("chapter_notebook_generated", subject, chapter, f"Language: {lang}; sections: {len(st.session_state['cm_notebook_result'].get('sections', []))}")
         except Exception as exc:
             st.error(f"Notebook error: {exc}")
     book = st.session_state.get("cm_notebook_result")
