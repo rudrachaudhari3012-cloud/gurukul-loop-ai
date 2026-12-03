@@ -1,7 +1,7 @@
 """AI Concept Mapper + Notebook for AB SCHOOL LOOP AI.
 Uses the existing Gemini API secret and existing NCERT chapter/topic helpers.
 """
-import json, re
+import json, re, time
 import streamlit as st
 from google import genai
 
@@ -24,10 +24,7 @@ def _get_api_key():
 
 
 def _json_response(prompt, system):
-    """
-    Use a brand-new Gemini client for every request.
-    This prevents a closed client from being reused after Streamlit reruns.
-    """
+    """Call Gemini with fresh clients and retry temporary capacity/service errors."""
     key = _get_api_key()
     try:
         model = str(st.secrets.get("GEMINI_MODEL", MODEL)).strip()
@@ -39,7 +36,8 @@ def _json_response(prompt, system):
         model = MODEL
 
     last_error = None
-    for attempt in range(2):
+    max_attempts = 3
+    for attempt in range(max_attempts):
         client = None
         try:
             client = genai.Client(api_key=key)
@@ -57,7 +55,6 @@ def _json_response(prompt, system):
             if not raw:
                 raise ValueError("Gemini તરફથી ખાલી જવાબ મળ્યો. ફરી પ્રયાસ કરો.")
             raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I).strip()
-            # Recover JSON if the model adds a short sentence around it.
             if not raw.startswith("{"):
                 first = raw.find("{")
                 last = raw.rfind("}")
@@ -70,9 +67,20 @@ def _json_response(prompt, system):
         except Exception as exc:
             last_error = exc
             message = str(exc).lower()
-            # A retry uses a completely new client, never the closed instance.
-            if attempt == 0 and ("client has been closed" in message or "client is closed" in message):
+            transient = any(token in message for token in (
+                "503", "unavailable", "high demand", "429", "resource_exhausted",
+                "500", "internal server error", "temporarily", "client has been closed",
+                "client is closed",
+            ))
+            if transient and attempt < max_attempts - 1:
+                # Short exponential backoff: 2 seconds, then 4 seconds.
+                time.sleep(2 ** (attempt + 1))
                 continue
+            if transient:
+                raise RuntimeError(
+                    "Gemini server અત્યારે busy છે (temporary 503/429). "
+                    "થોડી મિનિટ પછી ફરી Notebook બનાવો. તમારો chapter/topic selection સાચવાયેલો રહેશે."
+                ) from exc
             raise
         finally:
             if client is not None:
@@ -104,27 +112,30 @@ Include all supplied topics, group logically, explain prerequisite relationships
     return data
 
 def make_notebook(student_class, subject, chapter, language, topics, profile=None):
-    system = "You are a careful textbook-aligned school teacher. Create original notes, not copied textbook passages. Return JSON only."
-    prompt = f"""Create a complete, original student-friendly digital notebook for {student_class}, {subject}, chapter {chapter}.
-Language: {LANG_NAMES.get(language, language)}. Cover every topic/subtopic in this list in order: {json.dumps(topics, ensure_ascii=False)}.
-Learning profile: {json.dumps(profile or {}, ensure_ascii=False)}.
-Return JSON {{\"title\":str,\"intro\":str,\"sections\":[{{\"topic\":str,\"explanation\":str,\"key_points\":[str],\"formula_or_terms\":[str],\"worked_example\":str,\"common_mistake\":str,\"quick_recall\":[str],\"practice_questions\":[str]}}],\"chapter_summary\":str,\"revision_checklist\":[str]}}.
-Make notes comprehensive but clear; use original explanations, include equations only when relevant, no unsupported facts, and cover the full chapter topic list. Never claim exact NCERT wording."""
-    data = _json_response(prompt, system)
-    if not isinstance(data.get("sections"), list) or not data["sections"]:
-        raise ValueError("Notebook યોગ્ય રીતે બની નથી. ફરી પ્રયાસ કરો.")
-    for section in data["sections"]:
-        if not isinstance(section, dict):
-            continue
-        for field in ("topic", "explanation", "worked_example", "common_mistake"):
-            section.setdefault(field, "")
-        for field in ("key_points", "formula_or_terms", "quick_recall", "practice_questions"):
-            if not isinstance(section.get(field), list):
-                section[field] = []
-    if not isinstance(data.get("revision_checklist"), list):
-        data["revision_checklist"] = []
-    data.setdefault("chapter_summary", "")
-    return data
+    """Build detailed, original notes in small topic batches to avoid truncation."""
+    lang = LANG_NAMES.get(language, language)
+    system = "You are an excellent NCERT-aligned school teacher and textbook-note author. Return valid JSON only. Write original explanations; never copy textbook passages."
+    sections = []
+    # Two topics per call: detailed explanations remain readable and are less likely to truncate.
+    batches = [topics[i:i + 2] for i in range(0, len(topics), 2)]
+    for batch_no, batch in enumerate(batches, 1):
+        prompt = f'''Create detailed, easy-to-study notes for these topics from {student_class} {subject}, chapter {chapter}.
+Curriculum edition: NCERT 2025-26. Language: {lang}. Topics in exact order: {json.dumps(batch, ensure_ascii=False)}.
+Student learning context: {json.dumps(profile or {}, ensure_ascii=False)}.
+Return JSON only with {{"sections":[{{"topic":str,"learning_goals":[str],"simple_explanation":str,"detailed_explanation":str,"definitions":[str],"key_points":[str],"formula_or_terms":[str],"step_by_step_method":[str],"worked_examples":[{{"question":str,"solution_steps":[str],"final_answer":str}}],"real_life_connection":str,"common_mistakes":[str],"exam_focus":[str],"practice_questions":[{{"question":str,"answer":str,"difficulty":"Basic|Standard|Challenge"}}],"quick_recall":[str]}}]}}.
+For EACH topic: teach from basics to the expected class level, explain every important idea in simple words, define terms, show formula meaning and units where relevant, show stepwise derivations/methods where appropriate, include at least 2 fully worked examples for numerical/problem-solving topics (otherwise 1 meaningful example), 5 practice questions with answers, common mistakes and quick revision. Use headings/paragraphs/bullets in string fields. Do not pad with repetition. Do not invent syllabus topics or facts. If a field is not relevant, use an empty list/string. Preserve the topic order.'''
+        result = _json_response(prompt, system)
+        got = result.get("sections", [])
+        if not isinstance(got, list) or not got:
+            raise ValueError(f"Notebook topic batch {batch_no} was incomplete. Please retry.")
+        sections.extend(got)
+    return {
+        "title": f"{student_class} {subject} | {chapter} — Study Notebook",
+        "intro": f"NCERT 2025-26 aligned original study notes. Topics are explained in sequence, from basic understanding to exam practice. These are learning notes, not reproduced textbook pages.",
+        "sections": sections,
+        "chapter_summary": "\n\n".join([f"{x.get('topic','Topic')}: " + "; ".join(x.get('quick_recall', [])[:3]) for x in sections]),
+        "revision_checklist": [f"I can explain {x.get('topic','this topic')} in my own words" for x in sections] + ["I have revised the key terms and formulas", "I have attempted the practice questions"]
+    }
 
 def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, default_language="English", event_logger=None):
     st.markdown("## 🧠 AI Concept Mapper")
@@ -149,7 +160,7 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
         st.warning("Choose a Class 6–12 student account to use the Concept Mapper.")
         return
     subject = st.selectbox("Choose subject", subjects, key="cm_subject")
-    edition = "2026-27"
+    edition = "2025-26"
     if "GSEB" in board:
         st.caption("Curriculum reference: Gujarat State School Textbook Board. Confirm chapter titles with the current school textbook.")
         st.markdown("[Official Gujarat textbook portal](https://gsbstb.online/)")
@@ -255,29 +266,111 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
             st.error(f"Notebook error: {exc}")
     book = st.session_state.get("cm_notebook_result")
     if book and st.session_state.get("cm_notebook_key") == key:
-        st.subheader(book.get("title", chapter))
-        st.write(book.get("intro", ""))
+        st.markdown("<div style='padding:22px;border-radius:18px;background:linear-gradient(120deg,#101d3b,#183b62);border:1px solid #398bff;color:#f5f8ff'><div style='font-size:12px;letter-spacing:2px;color:#73e6d5'>AB SCHOOL LOOP AI · DIGITAL STUDY EDITION</div><h2 style='margin:8px 0;color:#fff'>📘 {}</h2><div style='color:#d5e7ff'>NCERT 2025-26 · Topic-wise detailed learning notes · {} topics</div></div>".format(book.get("title", chapter), len(book.get("sections", []))), unsafe_allow_html=True)
+        st.caption(book.get("intro", ""))
+        st.progress(1.0, text=f"Notebook ready · {len(book.get('sections', []))} topic sections")
         for i, sec in enumerate(book.get("sections", []), 1):
-            with st.expander(f"Page {i} · {sec.get('topic','Topic')}", expanded=(i==1)):
-                st.write(sec.get("explanation", ""))
-                for label, field in [("Key points","key_points"),("Formula / Terms","formula_or_terms"),("Quick recall","quick_recall"),("Practice","practice_questions")]:
-                    vals=sec.get(field, [])
+            with st.expander(f"📖 {i:02d} · {sec.get('topic','Topic')}", expanded=(i == 1)):
+                if sec.get("learning_goals"):
+                    st.markdown("#### 🎯 What you will learn")
+                    for v in sec["learning_goals"]: st.markdown(f"- {v}")
+                st.markdown("#### 💡 Understand it simply")
+                st.write(sec.get("simple_explanation", ""))
+                st.markdown("#### 📚 Detailed explanation")
+                st.write(sec.get("detailed_explanation", ""))
+                for label, field in [("Definitions & important terms","definitions"),("Key points","key_points"),("Formula / symbols / units","formula_or_terms"),("Step-by-step method / derivation","step_by_step_method")]:
+                    vals = sec.get(field, [])
                     if vals:
-                        st.markdown(f"**{label}**")
+                        st.markdown(f"#### {label}")
                         for val in vals: st.markdown(f"- {val}")
-                if sec.get("worked_example"): st.markdown(f"**Worked example:** {sec['worked_example']}")
-                if sec.get("common_mistake"): st.warning(sec["common_mistake"])
-        st.markdown("### Chapter summary")
+                for j, ex in enumerate(sec.get("worked_examples", []), 1):
+                    st.markdown(f"#### ✍️ Worked example {j}")
+                    st.markdown(f"**Question:** {ex.get('question','')}")
+                    for step in ex.get("solution_steps", []): st.markdown(f"- {step}")
+                    st.success(f"Answer: {ex.get('final_answer','')}")
+                if sec.get("real_life_connection"):
+                    st.info(f"🌍 Real-life connection: {sec['real_life_connection']}")
+                for label, field in [("⚠️ Common mistakes","common_mistakes"),("🎓 Exam focus","exam_focus"),("⚡ Quick recall","quick_recall")]:
+                    vals = sec.get(field, [])
+                    if vals:
+                        st.markdown(f"#### {label}")
+                        for val in vals: st.markdown(f"- {val}")
+                if sec.get("practice_questions"):
+                    st.markdown("#### 📝 Practice with answers")
+                    for j, q in enumerate(sec["practice_questions"], 1):
+                        with st.container(border=True):
+                            st.markdown(f"**Q{j}. {q.get('question','')}**")
+                            st.caption(f"{q.get('difficulty','Standard')} · Answer: {q.get('answer','')}")
+        st.markdown("### 🧠 Complete chapter recap")
         st.write(book.get("chapter_summary", ""))
+        st.markdown("### ✅ Revision checklist")
         for item in book.get("revision_checklist", []): st.markdown(f"- [ ] {item}")
-        st.download_button("Download notebook (Markdown)", _notebook_md(book).encode("utf-8"), file_name="chapter_notebook.md", mime="text/markdown")
+        st.download_button("⬇️ Download complete notebook (Markdown)", _notebook_md(book).encode("utf-8"), file_name="AB_School_Loop_AI_Chapter_Notes.md", mime="text/markdown", use_container_width=True)
+        try:
+            pdf_bytes = _notebook_pdf(book, grade, subject, chapter)
+            st.download_button("📄 Download premium PDF notebook", pdf_bytes, file_name="AB_School_Loop_AI_Chapter_Notes.pdf", mime="application/pdf", use_container_width=True)
+        except Exception as pdf_error:
+            st.caption(f"PDF export unavailable: {pdf_error}. Markdown download is available.")
 
 def _notebook_md(book):
-    lines=[f"# {book.get('title','Chapter Notebook')}", book.get("intro","")]
+    lines = [f"# {book.get('title','Chapter Notebook')}", book.get("intro", "")]
     for sec in book.get("sections", []):
-        lines += [f"## {sec.get('topic','Topic')}", sec.get("explanation","")]
-        for field,label in [("key_points","Key points"),("formula_or_terms","Formula / Terms"),("quick_recall","Quick recall"),("practice_questions","Practice")]:
-            lines += [f"### {label}"] + [f"- {x}" for x in sec.get(field,[])]
-        lines += [f"**Worked example:** {sec.get('worked_example','')}", f"**Common mistake:** {sec.get('common_mistake','')}"]
-    lines += ["## Summary",book.get("chapter_summary","")]
+        lines += [f"## {sec.get('topic','Topic')}", "### Learning goals"] + [f"- {x}" for x in sec.get("learning_goals", [])]
+        lines += ["### Simple explanation", sec.get("simple_explanation", ""), "### Detailed explanation", sec.get("detailed_explanation", "")]
+        for field, label in [("definitions","Definitions"),("key_points","Key points"),("formula_or_terms","Formula / terms"),("step_by_step_method","Step-by-step method"),("common_mistakes","Common mistakes"),("exam_focus","Exam focus"),("quick_recall","Quick recall")]:
+            lines += [f"### {label}"] + [f"- {x}" for x in sec.get(field, [])]
+        for j, ex in enumerate(sec.get("worked_examples", []), 1):
+            lines += [f"### Worked example {j}", f"**Question:** {ex.get('question','')}"] + [f"- {x}" for x in ex.get("solution_steps", [])] + [f"**Answer:** {ex.get('final_answer','')}"]
+        if sec.get("real_life_connection"): lines += ["### Real-life connection", sec["real_life_connection"]]
+        lines += ["### Practice questions"] + [f"- {q.get('question','')}\n  Answer: {q.get('answer','')}" for q in sec.get("practice_questions", [])]
+    lines += ["## Complete chapter recap", book.get("chapter_summary", ""), "## Revision checklist"] + [f"- [ ] {x}" for x in book.get("revision_checklist", [])]
     return "\n\n".join(lines)
+
+
+def _notebook_pdf(book, grade, subject, chapter):
+    """Create a clean, multi-page A4 PDF; pages flow naturally with topic headings."""
+    from io import BytesIO
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, KeepTogether
+    from xml.sax.saxutils import escape
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=18*mm, leftMargin=18*mm, topMargin=20*mm, bottomMargin=18*mm, title=book.get("title", chapter), author="AB SCHOOL LOOP AI")
+    base = getSampleStyleSheet()
+    styles = {
+      "cover": ParagraphStyle("Cover", parent=base["Title"], fontName="Helvetica-Bold", fontSize=23, leading=29, textColor=colors.HexColor("#142B50"), alignment=TA_CENTER, spaceAfter=14),
+      "sub": ParagraphStyle("Sub", parent=base["Normal"], fontSize=10, leading=15, textColor=colors.HexColor("#52647A"), alignment=TA_CENTER, spaceAfter=8),
+      "h1": ParagraphStyle("H1x", parent=base["Heading1"], fontSize=17, leading=22, textColor=colors.HexColor("#145B91"), spaceBefore=12, spaceAfter=9),
+      "h2": ParagraphStyle("H2x", parent=base["Heading2"], fontSize=11, leading=15, textColor=colors.HexColor("#087F80"), spaceBefore=8, spaceAfter=4),
+      "body": ParagraphStyle("Bodyx", parent=base["BodyText"], fontSize=9.5, leading=14, textColor=colors.HexColor("#26364A"), spaceAfter=6),
+      "small": ParagraphStyle("Smallx", parent=base["BodyText"], fontSize=8.5, leading=12, textColor=colors.HexColor("#42536A"), spaceAfter=4),
+    }
+    story = [Spacer(1, 30*mm), Paragraph("AB SCHOOL LOOP AI", styles["sub"]), Paragraph(escape(book.get("title", "Chapter Notebook")), styles["cover"]), Paragraph(f"{escape(grade)} · {escape(subject)} · {escape(chapter)}", styles["sub"]), Spacer(1, 8*mm), Paragraph("NCERT 2025-26 aligned · Original topic-wise study notes", styles["sub"]), Spacer(1, 12*mm), Paragraph(escape(book.get("intro", "")), styles["body"]), PageBreak()]
+    def add(label, value, style="body"):
+        if value:
+            story.append(Paragraph(escape(str(label)), styles["h2"]))
+            story.append(Paragraph(escape(str(value)).replace("\n", "<br/>"), styles[style]))
+    def bullets(label, vals):
+        if vals:
+            story.append(Paragraph(escape(label), styles["h2"]))
+            for val in vals: story.append(Paragraph("• " + escape(str(val)).replace("\n", "<br/>"), styles["body"]))
+    for i, sec in enumerate(book.get("sections", []), 1):
+        story.append(Paragraph(f"Topic {i:02d}: {escape(str(sec.get('topic','Topic')))}", styles["h1"]))
+        add("Simple explanation", sec.get("simple_explanation")); add("Detailed explanation", sec.get("detailed_explanation"))
+        bullets("Learning goals", sec.get("learning_goals", [])); bullets("Definitions", sec.get("definitions", [])); bullets("Key points", sec.get("key_points", [])); bullets("Formula / terms", sec.get("formula_or_terms", [])); bullets("Step-by-step method", sec.get("step_by_step_method", []))
+        for j, ex in enumerate(sec.get("worked_examples", []), 1):
+            add(f"Worked example {j} · Question", ex.get("question")); bullets("Solution steps", ex.get("solution_steps", [])); add("Final answer", ex.get("final_answer"))
+        add("Real-life connection", sec.get("real_life_connection")); bullets("Common mistakes", sec.get("common_mistakes", [])); bullets("Exam focus", sec.get("exam_focus", [])); bullets("Practice questions", [f"{q.get('question','')} | Answer: {q.get('answer','')}" for q in sec.get("practice_questions", [])]); bullets("Quick recall", sec.get("quick_recall", []))
+    story.append(Paragraph("Complete chapter recap", styles["h1"])); add("Summary", book.get("chapter_summary")); bullets("Revision checklist", book.get("revision_checklist", []))
+    def footer(canvas, document):
+        canvas.saveState(); w, h = A4
+        canvas.setStrokeColor(colors.HexColor("#D9E5F2")); canvas.line(18*mm, 13*mm, w-18*mm, 13*mm)
+        canvas.setFont("Helvetica", 8); canvas.setFillColor(colors.HexColor("#64748B"))
+        canvas.drawString(18*mm, 8*mm, "AB SCHOOL LOOP AI · Study Notebook")
+        canvas.drawRightString(w-18*mm, 8*mm, f"Page {document.page}")
+        canvas.restoreState()
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    return buffer.getvalue()
