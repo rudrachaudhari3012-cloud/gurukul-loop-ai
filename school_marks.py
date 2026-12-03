@@ -20,6 +20,39 @@ def _db(path):
     con.commit()
     return con
 
+
+def get_student_marks(db_path, student_id):
+    """Return a student's school examination marks; never exposes write operations."""
+    con = _db(db_path)
+    try:
+        rows = con.execute(
+            "SELECT id,student_id,exam_name,subject,marks,total_marks,remarks,created_at,updated_at "
+            "FROM school_exam_marks WHERE student_id=? ORDER BY updated_at DESC, id DESC",
+            (int(student_id),),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        con.close()
+
+
+def summarize_student_marks(db_path, student_id):
+    """Calculate weighted subject percentages from editor-entered school marks."""
+    rows = get_student_marks(db_path, student_id)
+    grouped = {}
+    for row in rows:
+        subject = str(row.get("subject") or "Other").strip() or "Other"
+        item = grouped.setdefault(subject, {"subject": subject, "marks": 0.0, "total": 0.0, "exams": 0, "latest": ""})
+        item["marks"] += float(row.get("marks") or 0)
+        item["total"] += float(row.get("total_marks") or 0)
+        item["exams"] += 1
+        item["latest"] = max(item["latest"], str(row.get("updated_at") or row.get("created_at") or ""))
+    result = []
+    for item in grouped.values():
+        item["percentage"] = round(100 * item["marks"] / item["total"], 1) if item["total"] else 0.0
+        result.append(item)
+    return sorted(result, key=lambda x: x["subject"].casefold()), rows
+
+
 def render_school_marks(st, user, db_path):
     role=user.get("role")
     if role not in ("Student","Teacher","Editor"):
@@ -39,7 +72,7 @@ def render_school_marks(st, user, db_path):
             profile_row = con.execute("SELECT full_name,grade FROM users WHERE id=? AND role='Student'", (profile_id,)).fetchone()
             with st.form("editor_student_profile_form"):
                 new_name = st.text_input("Student full name", value=profile_row['full_name'])
-                grade_options = ["Class 9", "Class 10", "Class 11", "Class 12"]
+                grade_options = [f"Class {n}" for n in range(6, 13)]
                 current_grade = profile_row['grade'] if profile_row['grade'] in grade_options else "Class 9"
                 new_grade = st.selectbox("Student class", grade_options, index=grade_options.index(current_grade))
                 update_profile = st.form_submit_button("Update student profile")
