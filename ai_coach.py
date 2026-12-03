@@ -1,6 +1,7 @@
 import os
 import json
 import re
+import time
 from google import genai
 
 SYSTEM_PROMPT = """
@@ -157,11 +158,24 @@ Create a fresh quiz now. Return JSON only. Use 10 questions for a focused topic,
 
 
 def _generate_curriculum_list(prompt, api_key=None, field_name="items"):
-    """Return a complete, de-duplicated curriculum list from Gemini."""
-    client = _get_client(api_key)
+    """Return a complete, de-duplicated curriculum list with safe retries.
+
+    Temporary Gemini overload / quota responses are retried with backoff.
+    Invalid credentials and other permanent errors are surfaced immediately.
+    """
+    delays = (2, 5, 10, 20, 30)
+    retry_markers = (
+        "429", "503", "500", "502", "504", "unavailable",
+        "resource_exhausted", "resource exhausted", "too many requests",
+        "rate limit", "quota", "high demand", "overloaded", "deadline exceeded",
+        "temporarily", "internal error"
+    )
     last_error = None
-    for attempt in range(2):
+
+    for attempt in range(len(delays) + 1):
         try:
+            # Recreate the client for each attempt so a failed connection is not reused.
+            client = _get_client(api_key)
             response = client.models.generate_content(
                 model="gemini-3.5-flash-lite",
                 contents=prompt,
@@ -176,7 +190,7 @@ def _generate_curriculum_list(prompt, api_key=None, field_name="items"):
             data = json.loads(raw)
             values = data.get(field_name, []) if isinstance(data, dict) else []
             if not isinstance(values, list):
-                raise ValueError(f"The curriculum response did not contain a {field_name} list.")
+                raise ValueError(f"Gemini response did not contain a valid {field_name} list.")
 
             cleaned = []
             seen = set()
@@ -192,37 +206,52 @@ def _generate_curriculum_list(prompt, api_key=None, field_name="items"):
                     seen.add(item.casefold())
             if cleaned:
                 return cleaned
-            raise ValueError(f"No {field_name} were returned. Please retry.")
+            raise ValueError(f"Gemini returned an empty {field_name} list. Check the class, subject and chapter.")
+
+        except json.JSONDecodeError as exc:
+            last_error = f"Gemini returned invalid JSON: {exc}"
+            # A malformed response can be transient; retry a couple of times.
+            if attempt >= 2:
+                break
         except Exception as exc:
-            last_error = exc
-    raise ValueError(f"Could not load the full curriculum list: {last_error}")
+            last_error = str(exc) or exc.__class__.__name__
+            lowered = last_error.lower()
+            is_retryable = any(marker in lowered for marker in retry_markers)
+            if not is_retryable:
+                break
+
+        if attempt < len(delays):
+            time.sleep(delays[attempt])
+
+    raise ValueError(
+        "Could not load the curriculum list after retrying. "
+        f"Last Gemini error: {last_error}. "
+        "Please retry in a few minutes; if it continues, check the GEMINI_API_KEY and Gemini API quota."
+    )
 
 
-def generate_ncert_chapters(student_class, subject, api_key=None, edition="2026-27", board="NCERT / CBSE"):
-    """Return an AI-assisted chapter list for the selected board; verify against the official book."""
-    board_name = "GSEB / GCERT" if "GSEB" in str(board).upper() else "NCERT / CBSE"
-    prompt = f"""You are building a school curriculum navigation list.
+def generate_ncert_chapters(student_class, subject, api_key=None, edition="2025-26"):
+    """Return the complete ordered chapter list for the requested NCERT class/subject."""
+    prompt = f"""You are building a complete school curriculum navigation list.
 Return ONLY valid JSON in this exact shape: {{"chapters":["Chapter 1 title","Chapter 2 title"]}}.
-Task: identify the chapter list for board {board_name}, academic session {edition}, {student_class}, subject {subject}.
+Task: list EVERY chapter in the official NCERT textbook for academic session {edition}, {student_class}, subject {subject}.
 Requirements:
 - Enumerate the entire textbook from the first chapter to the last chapter.
 - Do NOT return only sample chapters, popular chapters, selected chapters, or the first three chapters.
 - Do NOT truncate the list. Include every chapter that appears in the contents/index for this class, subject and edition.
-- Preserve official chapter titles and textbook order only when reliably known. Include chapter numbers where useful.
+- Preserve official chapter titles and textbook order. Include chapter numbers in the strings when useful to preserve order.
 - Do not mix chapters from another class, subject, board, or academic session.
-- Do not invent chapters. If this subject is not part of the selected board/class/session or cannot be identified reliably, return {{"chapters":[]}}.
-- Treat this as an AI-assisted index, not an official verification; do not claim access to a live textbook unless source text is provided.
+- Do not invent chapters. If this subject is not an NCERT textbook for this class/session or cannot be identified reliably, return {{"chapters":[]}}.
 - Before returning JSON, check that the list reaches the final chapter in the book's contents.
 """
     return _generate_curriculum_list(prompt, api_key, "chapters")
 
 
-def generate_ncert_topics(student_class, subject, chapter, api_key=None, edition="2026-27", board="NCERT / CBSE"):
-    """Return an AI-assisted topic outline for a selected board chapter."""
-    board_name = "GSEB / GCERT" if "GSEB" in str(board).upper() else "NCERT / CBSE"
+def generate_ncert_topics(student_class, subject, chapter, api_key=None, edition="2025-26"):
+    """Return all meaningful section/topic headings for one selected chapter."""
     prompt = f"""You are building a complete chapter topic navigation list for students.
 Return ONLY valid JSON in this exact shape: {{"topics":["Topic 1","Topic 2"]}}.
-Textbook: {board_name} {edition}; {student_class}; subject {subject}; chapter {chapter}.
+Textbook: NCERT {edition}; {student_class}; subject {subject}; chapter {chapter}.
 Requirements:
 - List ALL main topics, subtopics, section headings and teachable concepts that belong to this chapter.
 - Follow the chapter's natural textbook order from beginning to end; do not stop after a few examples.
