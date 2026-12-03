@@ -221,6 +221,7 @@ def colour_game():
         st.session_state.cs_correct = 0
         st.session_state.cs_answers = []
         st.session_state.cs_end = False
+        st.session_state.cs_current = None
 
     if not st.session_state.cs_started:
         st.info("કુલ 10 પ્રશ્નો • કુલ સમય 20 સેકન્ડ • દરેક સાચા જવાબના 10 પોઈન્ટ.")
@@ -232,50 +233,63 @@ def colour_game():
             st.session_state.cs_correct = 0
             st.session_state.cs_answers = []
             st.session_state.cs_end = False
+            st.session_state.cs_current = None
             st.rerun()
         return
 
-    remaining = max(0, int(st.session_state.cs_deadline - time.time()))
-    st.progress(st.session_state.cs_q / 10, text=f"Question {min(st.session_state.cs_q+1,10)} of 10")
-    st.metric("⏱️ Time remaining (updates after each action)", f"{remaining} sec")
-    st.metric("Score", st.session_state.cs_score)
+    # A one-second fragment refreshes the visible countdown without requiring
+    # the student to click another answer. Available in Streamlit >= 1.40.
+    @st.fragment(run_every="1s")
+    def _live_colour_round():
+        remaining = max(0, int(st.session_state.cs_deadline - time.time()))
+        st.progress(min(st.session_state.cs_q / 10, 1.0),
+                    text=f"Question {min(st.session_state.cs_q + 1, 10)} of 10")
+        tcol, scol = st.columns(2)
+        tcol.metric("⏱️ Time remaining", f"{remaining} sec")
+        scol.metric("Score", st.session_state.cs_score)
 
-    if remaining <= 0 or st.session_state.cs_q >= 10:
-        st.session_state.cs_end = True
-
-    if st.session_state.cs_end:
-        st.success("Colour Strategy Quiz પૂર્ણ થયું!")
-        record_and_finish("COLOUR STRATEGY GAME", st.session_state.cs_score,
-                          st.session_state.cs_correct, 10, 1,
-                          {"answers": st.session_state.cs_answers})
-        return
-
-    if "cs_current" not in st.session_state or st.session_state.cs_current is None:
-        word = random.choice(list(COLOR_MAP.keys()))
-        ink = random.choice(list(COLOR_MAP.keys()))
-        while ink == word:
-            ink = random.choice(list(COLOR_MAP.keys()))
-        st.session_state.cs_current = (word, ink)
-
-    word, ink = st.session_state.cs_current
-    st.markdown("### આ શબ્દ કયા રંગમાં લખાયો છે?")
-    colour_names = {"RED":"red", "BLUE":"blue", "GREEN":"green", "YELLOW":"orange", "PURPLE":"violet", "ORANGE":"orange"}
-    st.markdown(f"# :{colour_names[ink]}[{word}]")
-    st.write("લખાણના રંગનો જવાબ પસંદ કરો:")
-    choice = option_grid(list(COLOR_MAP.keys()), f"cs_{st.session_state.cs_q}", 3)
-    if choice is not None:
-        selected = list(COLOR_MAP.keys())[choice]
-        is_correct = selected == ink
-        if is_correct:
-            st.session_state.cs_score += 10
-            st.session_state.cs_correct += 1
-        st.session_state.cs_answers.append({"question": word, "ink": ink,
-                                             "selected": selected, "correct": is_correct})
-        st.session_state.cs_q += 1
-        st.session_state.cs_current = None
-        if st.session_state.cs_q >= 10 or time.time() >= st.session_state.cs_deadline:
+        if remaining <= 0 or st.session_state.cs_q >= 10:
             st.session_state.cs_end = True
-        st.rerun()
+
+        if st.session_state.cs_end:
+            st.success("Colour Strategy Quiz પૂર્ણ થયું!")
+            record_and_finish("COLOUR STRATEGY GAME", st.session_state.cs_score,
+                              st.session_state.cs_correct, 10, 1,
+                              {"answers": st.session_state.cs_answers})
+            return
+
+        if st.session_state.cs_current is None:
+            word = random.choice(list(COLOR_MAP.keys()))
+            ink = random.choice(list(COLOR_MAP.keys()))
+            while ink == word:
+                ink = random.choice(list(COLOR_MAP.keys()))
+            st.session_state.cs_current = (word, ink)
+
+        word, ink = st.session_state.cs_current
+        st.markdown("### આ શબ્દ કયા રંગમાં લખાયો છે?")
+        colour_names = {"RED":"red", "BLUE":"blue", "GREEN":"green", "YELLOW":"orange", "PURPLE":"violet", "ORANGE":"orange"}
+        st.markdown(f"# :{colour_names[ink]}[{word}]")
+        st.write("લખાણના રંગનો જવાબ પસંદ કરો:")
+        choice = option_grid(list(COLOR_MAP.keys()), f"cs_{st.session_state.cs_q}", 3)
+        if choice is not None:
+            # Ignore a click that arrives after the deadline.
+            if time.time() <= st.session_state.cs_deadline:
+                selected = list(COLOR_MAP.keys())[choice]
+                is_correct = selected == ink
+                if is_correct:
+                    st.session_state.cs_score += 10
+                    st.session_state.cs_correct += 1
+                st.session_state.cs_answers.append({"question": word, "ink": ink,
+                                                     "selected": selected, "correct": is_correct})
+                st.session_state.cs_q += 1
+                st.session_state.cs_current = None
+                if st.session_state.cs_q >= 10 or time.time() >= st.session_state.cs_deadline:
+                    st.session_state.cs_end = True
+            else:
+                st.session_state.cs_end = True
+            st.rerun()
+
+    _live_colour_round()
 
 # ------------------------- 3D BRAIN ROTATOR -------------------------
 
