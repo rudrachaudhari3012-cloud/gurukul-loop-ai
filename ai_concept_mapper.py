@@ -70,9 +70,9 @@ def _json_response(prompt, system):
                 contents=current_prompt,
                 config={
                     "system_instruction": system,
-                    "temperature": 0.15,
+                    "temperature": 0.1,
                     "response_mime_type": "application/json",
-                    "max_output_tokens": 16384,
+                    "max_output_tokens": 8192,
                 },
             )
             raw = (getattr(response, "text", None) or "").strip()
@@ -85,11 +85,11 @@ def _json_response(prompt, system):
                 if attempt < max_attempts - 1:
                     current_prompt = (
                         prompt
-                        + "\n\nIMPORTANT RETRY: Your previous response was invalid JSON. "
-                          "Return exactly one complete valid JSON object. Escape all newlines "
-                          "inside strings, do not use markdown fences, do not add commentary, "
-                          "and do not leave trailing commas. Keep the response concise enough "
-                          "to finish the JSON object."
+                        + "\n\nIMPORTANT RETRY: Your previous response was invalid or incomplete JSON. "
+                          "Return ONE compact, complete, syntactically valid JSON object only. "
+                          "Do not use markdown fences or commentary. Keep every string concise, "
+                          "use short arrays, avoid raw line breaks inside strings, and close all "
+                          "brackets and quotes. Do not exceed the requested schema."
                     )
                     time.sleep(1 + attempt)
                     continue
@@ -150,14 +150,15 @@ def make_notebook(student_class, subject, chapter, language, topics, profile=Non
     lang = LANG_NAMES.get(language, language)
     system = "You are an excellent NCERT-aligned school teacher and textbook-note author. Return valid JSON only. Write original explanations; never copy textbook passages."
     sections = []
-    # Two topics per call: detailed explanations remain readable and are less likely to truncate.
-    batches = [topics[i:i + 2] for i in range(0, len(topics), 2)]
+    # One topic per request prevents large chapters from overflowing Gemini's JSON response.
+    # The complete notebook is assembled locally after every topic succeeds.
+    batches = [[topic] for topic in topics]
     for batch_no, batch in enumerate(batches, 1):
         prompt = f'''Create detailed, easy-to-study notes for these topics from {student_class} {subject}, chapter {chapter}.
 Curriculum edition: NCERT 2025-26. Language: {lang}. Topics in exact order: {json.dumps(batch, ensure_ascii=False)}.
 Student learning context: {json.dumps(profile or {}, ensure_ascii=False)}.
 Return JSON only with {{"sections":[{{"topic":str,"learning_goals":[str],"simple_explanation":str,"detailed_explanation":str,"definitions":[str],"key_points":[str],"formula_or_terms":[str],"step_by_step_method":[str],"worked_examples":[{{"question":str,"solution_steps":[str],"final_answer":str}}],"real_life_connection":str,"common_mistakes":[str],"exam_focus":[str],"practice_questions":[{{"question":str,"answer":str,"difficulty":"Basic|Standard|Challenge"}}],"quick_recall":[str]}}]}}.
-For EACH topic: teach from basics to the expected class level, explain every important idea in simple words, define terms, show formula meaning and units where relevant, show stepwise derivations/methods where appropriate, include at least 2 fully worked examples for numerical/problem-solving topics (otherwise 1 meaningful example), 5 practice questions with answers, common mistakes and quick revision. Use headings/paragraphs/bullets in string fields. Do not pad with repetition. Do not invent syllabus topics or facts. If a field is not relevant, use an empty list/string. Preserve the topic order.'''
+For this ONE topic only: explain from basics to class level in clear, student-friendly detail. Include learning goals, simple and detailed explanations, definitions, key points, formulas with units where relevant, stepwise method/derivation where relevant, 1-2 worked examples, 3-5 practice questions with answers, common mistakes, exam focus and quick recall. Keep each string concise but genuinely explanatory. Return exactly one section in the sections array. No extra keys, markdown, or commentary. Do not invent syllabus facts; use empty lists/strings for irrelevant fields.'''
         result = _json_response(prompt, system)
         got = result.get("sections", [])
         if not isinstance(got, list) or not got:
