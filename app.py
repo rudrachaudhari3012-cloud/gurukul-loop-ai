@@ -1748,9 +1748,6 @@ if page == T["learning"]:
     else:
         student_class = user.get("grade") or "Not applicable"
         subject_map = {
-            "Class 6":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
-            "Class 7":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
-            "Class 8":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
             "Class 9":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
             "Class 10":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
             "Class 11":["Physics","Chemistry","Mathematics","Biology","English","Gujarati"],
