@@ -725,7 +725,7 @@ if "user" not in st.session_state:
 if "language" not in st.session_state:
     st.session_state.language = "English"
 
-show_chatbot()
+
 # =====================================================
 # LOGIN / REGISTRATION
 # =====================================================
@@ -2749,3 +2749,5 @@ st.markdown("""
     Learn → Recall → Reflect → Improve
 </div>
 """, unsafe_allow_html=True)
+# Botpress Chatbot
+show_chatbot()
