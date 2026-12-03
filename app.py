@@ -1161,6 +1161,27 @@ def style_chart(fig):
 # AI CONCEPT MAPPER
 # =====================================================
 if page == T["concept_mapper"]:
+    def _concept_gemini_key():
+        try:
+            key = st.secrets.get("GEMINI_API_KEY", "")
+        except Exception:
+            key = ""
+        return str(key or os.getenv("GEMINI_API_KEY", "")).strip()
+
+    # These adapters match the signatures already used by the AI Quiz Generator.
+    # The existing helpers expect the Gemini API key as a positional argument.
+    def _concept_chapters(student_class, subject, edition="2025-26", board=None):
+        api_key = _concept_gemini_key()
+        if not api_key:
+            raise ValueError("GEMINI_API_KEY Streamlit Secrets માં ઉમેરો.")
+        return generate_ncert_chapters(student_class, subject, api_key, edition)
+
+    def _concept_topics(student_class, subject, chapter, edition="2025-26", board=None):
+        api_key = _concept_gemini_key()
+        if not api_key:
+            raise ValueError("GEMINI_API_KEY Streamlit Secrets માં ઉમેરો.")
+        return generate_ncert_topics(student_class, subject, chapter, api_key, edition)
+
     def _concept_profile(student_id):
         with db() as conn:
             quizzes = conn.execute("SELECT subject,topic,score,total FROM quiz_results WHERE user_id=? ORDER BY created_at DESC LIMIT 30", (student_id,)).fetchall()
@@ -1176,7 +1197,7 @@ if page == T["concept_mapper"]:
         return profile
     def _log_concept_activity(event_type, subject, chapter, detail):
         log_learning_event(user.get("id"), event_type, subject, chapter, detail, DB_PATH)
-    render_concept_mapper(st, user, generate_ncert_chapters, generate_ncert_topics, _concept_profile, default_language=st.session_state.get("language", "English"), event_logger=_log_concept_activity)
+    render_concept_mapper(st, user, _concept_chapters, _concept_topics, _concept_profile, default_language=st.session_state.get("language", "English"), event_logger=_log_concept_activity)
 
 # =====================================================
 # SCHOOL EXAMINATION MARKS
