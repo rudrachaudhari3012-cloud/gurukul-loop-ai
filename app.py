@@ -6,6 +6,7 @@ import sqlite3
 import hashlib
 import secrets
 import io
+import html
 import os
 from ai_coach import create_ai_chat, generate_ai_quiz, generate_ncert_chapters, generate_ncert_topics
 import base64
@@ -22,9 +23,9 @@ from supabase import create_client
 from health_power import render_health_power, render_health_teacher_report
 from datetime import date, datetime
 from mind_power import render_mind_power
-from ai_advanced_coach import render_ai_advanced_coach, log_page_visit
+from ai_advanced_coach import render_ai_advanced_coach, log_page_visit, log_learning_event, render_learning_activity_report
 from ai_concept_mapper import render_concept_mapper
-from school_marks import render_school_marks
+from school_marks import render_school_marks, get_student_marks, summarize_student_marks
 try:
     from reportlab.lib.pagesizes import A4
     from reportlab.pdfgen import canvas
@@ -866,11 +867,7 @@ if st.session_state.user is None:
 
             grade = st.selectbox(
                 T["class"],
-                [
-                    "Class 9", "Class 10",
-                    "Class 11", "Class 12",
-                    "Not applicable"
-                ]
+                [f"Class {n}" for n in range(6, 13)] + ["Not applicable"]
             )
 
             register_go = st.form_submit_button(
@@ -962,7 +959,7 @@ if st.session_state.ab_theme_mode == "Light":
     .stApp{background:radial-gradient(ellipse at 10% 0%,#d9fbf6 0%,transparent 38%),radial-gradient(ellipse at 90% 10%,#e4eaff 0%,transparent 35%),#f3f8ff!important;color:#10233B!important}
     [data-testid="stAppViewContainer"],[data-testid="stMain"],.main,.block-container{background:transparent!important}
     .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp li,.stApp label,.stApp span,.stMarkdown{color:#10233B!important;text-shadow:none!important}
-    [data-testid="stSidebar"]{background:linear-gradient(180deg,#ffffff,#eaf5ff)!important;border-right:1px solid #36D9C5!important;transition:transform .28s ease,width .28s ease!important}
+    [data-testid="stSidebar"]{background:linear-gradient(180deg,#ffffff,#eaf5ff)!important;border-right:1px solid #36D9C5!important;transition:transform .28s ease,width .28s ease,margin .28s ease!important}
     [data-testid="stSidebar"] *{color:#10233B!important}
     [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"]{background:rgba(255,255,255,.92)!important;border:1px solid #b8e9e5!important;box-shadow:0 8px 24px #193b5b12!important}
     [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p{color:#36516c!important}[data-testid="stMetricValue"],[data-testid="stMetricValue"] *{color:#10233B!important}
@@ -974,12 +971,87 @@ else:
     st.markdown("""<style>
     :root{color-scheme:dark}
     .stApp{background:radial-gradient(ellipse at 12% 0%,#123d4c 0%,transparent 34%),radial-gradient(ellipse at 90% 8%,#25214c 0%,transparent 32%),#080F20!important}
-    [data-testid="stSidebar"]{background:linear-gradient(180deg,#080F20,#10233B 60%,#111b38)!important;border-right:1px solid #36D9C566!important;transition:transform .28s ease,width .28s ease!important}
+    [data-testid="stSidebar"]{background:linear-gradient(180deg,#080F20,#10233B 60%,#111b38)!important;border-right:1px solid #36D9C566!important;transition:transform .28s ease,width .28s ease,margin .28s ease!important}
     [data-testid="stSidebar"] button{transition:all .18s ease!important}
     [data-testid="stSidebar"] button:hover{border-color:#36D9C5!important;transform:translateX(2px)}
     [data-testid="stSidebar"] button{margin:3px 0;border-radius:12px!important}
     [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"]{background:rgba(16,35,59,.88)!important;border:1px solid #36D9C544!important;border-radius:16px!important;box-shadow:0 8px 24px #0004!important}
     </style>""",unsafe_allow_html=True)
+
+
+# =====================================================
+# CYBER AURORA DESIGN SYSTEM — ADAPTIVE LIGHT / DARK
+# =====================================================
+# The selected mode is applied globally so older modules also inherit
+# readable text, controls, cards, tables and navigation styling.
+if st.session_state.ab_theme_mode == "Light":
+    st.markdown("""
+    <style>
+    :root {
+      color-scheme: light;
+      --ab-bg: #F3F7FC; --ab-surface: rgba(255,255,255,.94);
+      --ab-surface-2: #EAF2FB; --ab-text: #142B45;
+      --ab-muted: #536B84; --ab-border: #C9D9E8;
+      --ab-accent: #147CE5; --ab-accent-2: #18B7A5;
+      --ab-shadow: 0 12px 34px rgba(27,65,105,.09);
+    }
+    .stApp { background: radial-gradient(ellipse at 8% 0%,#D8F7F1 0%,transparent 34%), radial-gradient(ellipse at 94% 5%,#E2EAFF 0%,transparent 34%), linear-gradient(135deg,#F7FAFF,#EDF4FB 55%,#F7FBFF) !important; color:var(--ab-text)!important; }
+    [data-testid="stAppViewContainer"],[data-testid="stMain"],.main,.block-container { background:transparent!important; }
+    .block-container { max-width: 1440px; padding-top: 1.6rem; padding-bottom: 3rem; }
+    .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp li,.stApp label,.stApp span,.stMarkdown,.stCaption { color:var(--ab-text); text-shadow:none!important; }
+    .stApp [data-testid="stCaptionContainer"],.stApp small { color:var(--ab-muted)!important; }
+    [data-testid="stSidebar"] { background:linear-gradient(180deg,#FFFFFF 0%,#F1F7FD 56%,#E8F5F6 100%)!important; border-right:1px solid #BFD9E8!important; box-shadow:8px 0 30px rgba(26,65,100,.05); }
+    [data-testid="stSidebar"] * { color:#18334F; }
+    [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"],[data-testid="stExpander"] { background:var(--ab-surface)!important; border:1px solid var(--ab-border)!important; border-radius:17px!important; box-shadow:var(--ab-shadow)!important; }
+    [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p { color:#58718A!important; }
+    [data-testid="stMetricValue"],[data-testid="stMetricValue"] * { color:#102D4B!important; }
+    .stButton>button,.stDownloadButton>button,[data-testid="stFormSubmitButton"]>button { background:linear-gradient(105deg,#147CE5,#16B9A6)!important; color:white!important; border:0!important; border-radius:12px!important; font-weight:700!important; box-shadow:0 5px 15px rgba(20,124,229,.16); transition:transform .18s ease,box-shadow .18s ease; }
+    .stButton>button:hover,.stDownloadButton>button:hover,[data-testid="stFormSubmitButton"]>button:hover { transform:translateY(-1px); box-shadow:0 9px 20px rgba(20,124,229,.22); }
+    .stTextInput input,.stTextArea textarea,.stNumberInput input,[data-baseweb="select"]>div,[data-baseweb="input"]>div { background:#FFFFFF!important; color:#142B45!important; border:1px solid #B8CCDE!important; border-radius:11px!important; }
+    [data-testid="stDataFrame"],[data-testid="stTable"] { background:#FFFFFF!important; border:1px solid var(--ab-border); border-radius:14px; }
+    [data-testid="stAlert"] { background:#EFF6FC!important; border:1px solid #C8DCEB!important; border-radius:13px!important; }
+    [data-testid="stAlert"] * { color:#18334F!important; }
+    [data-testid="stTabs"] button { color:#38536D!important; }
+    [data-testid="stTabs"] button[aria-selected="true"] { color:#087B91!important; border-bottom-color:#18B7A5!important; }
+    .ld-panel { background:linear-gradient(135deg,#E6F2FF,#E5F8F4)!important; border:1px solid #B9DCE6!important; color:#173653!important; box-shadow:0 10px 26px rgba(28,75,110,.08)!important; }
+    .ld-panel h3,.ld-panel p { color:#173653!important; }
+    </style>
+    """, unsafe_allow_html=True)
+else:
+    st.markdown("""
+    <style>
+    :root {
+      color-scheme: dark;
+      --ab-bg: #07111F; --ab-surface: rgba(15,31,53,.92);
+      --ab-surface-2: #142A45; --ab-text: #EDF6FF;
+      --ab-muted: #A9BED3; --ab-border: rgba(70,190,220,.25);
+      --ab-accent: #36D9F5; --ab-accent-2: #6BE7C8;
+      --ab-shadow: 0 14px 36px rgba(0,0,0,.22);
+    }
+    .stApp { background:radial-gradient(ellipse at 9% 0%,#123C4B 0%,transparent 34%),radial-gradient(ellipse at 92% 7%,#28224E 0%,transparent 32%),linear-gradient(135deg,#07111F,#0A172A 58%,#0C1830)!important; color:var(--ab-text)!important; }
+    [data-testid="stAppViewContainer"],[data-testid="stMain"],.main,.block-container { background:transparent!important; }
+    .block-container { max-width:1440px; padding-top:1.6rem; padding-bottom:3rem; }
+    .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp li,.stApp label,.stApp span,.stMarkdown { color:var(--ab-text); }
+    .stApp [data-testid="stCaptionContainer"],.stApp small { color:var(--ab-muted)!important; }
+    [data-testid="stSidebar"] { background:linear-gradient(180deg,#07111F 0%,#10243D 58%,#142344 100%)!important; border-right:1px solid rgba(54,217,245,.28)!important; box-shadow:8px 0 30px rgba(0,0,0,.12); }
+    [data-testid="stSidebar"] * { color:#EAF6FF; }
+    [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"],[data-testid="stExpander"] { background:var(--ab-surface)!important; border:1px solid var(--ab-border)!important; border-radius:17px!important; box-shadow:var(--ab-shadow)!important; }
+    [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p { color:#A9C3D9!important; }
+    [data-testid="stMetricValue"],[data-testid="stMetricValue"] * { color:#F3FAFF!important; }
+    .stButton>button,.stDownloadButton>button,[data-testid="stFormSubmitButton"]>button { background:linear-gradient(105deg,#1678D7,#16AFA5)!important; color:#FFFFFF!important; border:1px solid rgba(94,224,239,.28)!important; border-radius:12px!important; font-weight:700!important; transition:transform .18s ease,box-shadow .18s ease; }
+    .stButton>button:hover,.stDownloadButton>button:hover,[data-testid="stFormSubmitButton"]>button:hover { transform:translateY(-1px); box-shadow:0 8px 24px rgba(22,175,165,.2); }
+    .stTextInput input,.stTextArea textarea,.stNumberInput input,[data-baseweb="select"]>div,[data-baseweb="input"]>div { background:#10243B!important; color:#F2F8FF!important; border:1px solid #31516E!important; border-radius:11px!important; }
+    [data-testid="stDataFrame"],[data-testid="stTable"] { background:#0E2037!important; border:1px solid var(--ab-border); border-radius:14px; }
+    [data-testid="stAlert"] { background:#132A43!important; border:1px solid #315777!important; border-radius:13px!important; }
+    [data-testid="stAlert"] * { color:#EAF6FF!important; }
+    [data-testid="stTabs"] button { color:#BBD0E3!important; }
+    [data-testid="stTabs"] button[aria-selected="true"] { color:#65E7EE!important; border-bottom-color:#36D9F5!important; }
+    .ld-hero { background:radial-gradient(circle at 85% 15%,rgba(34,211,238,.19),transparent 34%),linear-gradient(115deg,#10243E,#182C4B 55%,#123D50)!important; border:1px solid #2D7798!important; }
+    .ld-hero h1,.ld-hero p { color:#F1F8FF!important; }
+    .ld-panel { background:linear-gradient(135deg,#10233C,#172E4B 55%,#124052)!important; border:1px solid #2879A5!important; color:#EDF7FF!important; }
+    .ld-panel h3 { color:#E8F7FF!important; }.ld-panel p { color:#B9D9EE!important; }
+    </style>
+    """, unsafe_allow_html=True)
 
 with st.sidebar:
 
@@ -1092,8 +1164,19 @@ if page == T["concept_mapper"]:
     def _concept_profile(student_id):
         with db() as conn:
             quizzes = conn.execute("SELECT subject,topic,score,total FROM quiz_results WHERE user_id=? ORDER BY created_at DESC LIMIT 30", (student_id,)).fetchall()
-        return {"recent_quiz_results":[{"subject":r["subject"],"topic":r["topic"],"percent":round(100*r["score"]/max(1,r["total"]))} for r in quizzes]}
-    render_concept_mapper(st, user, generate_ncert_chapters, generate_ncert_topics, _concept_profile)
+        profile = {"recent_quiz_results":[{"subject":r["subject"],"topic":r["topic"],"percent":round(100*r["score"]/max(1,r["total"]))} for r in quizzes]}
+        # Mind Power scores are used only as practice-history signals, never as IQ or intelligence labels.
+        try:
+            with sqlite3.connect("mind_power.db") as mp:
+                mp.row_factory = sqlite3.Row
+                rows = mp.execute("SELECT game,accuracy,played_at FROM results WHERE username=? ORDER BY played_at DESC LIMIT 30", (str(user.get("username", "")).strip().lower(),)).fetchall()
+            profile["mind_power_practice"] = [{"game":r["game"],"accuracy":r["accuracy"],"date":r["played_at"]} for r in rows]
+        except Exception:
+            profile["mind_power_practice"] = []
+        return profile
+    def _log_concept_activity(event_type, subject, chapter, detail):
+        log_learning_event(user.get("id"), event_type, subject, chapter, detail, DB_PATH)
+    render_concept_mapper(st, user, generate_ncert_chapters, generate_ncert_topics, _concept_profile, default_language=st.session_state.get("language", "English"), event_logger=_log_concept_activity)
 
 # =====================================================
 # SCHOOL EXAMINATION MARKS
@@ -1111,6 +1194,7 @@ if is_editor and page == T["editor_dash"]:
     with db() as _editor_con:
         _editor_students = [dict(r) for r in _editor_con.execute("SELECT id,full_name,grade FROM users WHERE role='Student' ORDER BY full_name").fetchall()]
     render_health_teacher_report(st, _editor_students)
+    render_learning_activity_report(st, DB_PATH, _editor_students)
 
 # =====================================================
 # HEALTH POWER AI
@@ -1642,218 +1726,104 @@ if page == T["overview"]:
 
 # =====================================================
 # PREMIUM LEARNING DASHBOARD - AB SCHOOL LOOP AI
-# =====================================================
+# School marks are read from the Editor-controlled school_exam_marks table.
+# No student-entered marks or manual score sliders are used here.
 
 if page == T["learning"]:
-
-    # Keep learning-dashboard state separate from other modules.
-    if "learning_stream" not in st.session_state:
-        st.session_state.learning_stream = None
-    if "learning_plan_stream" not in st.session_state:
-        st.session_state.learning_plan_stream = None
-
     st.markdown("""
     <style>
-    .ld-hero {
-        background: radial-gradient(circle at 85% 15%,rgba(34,211,238,.18),transparent 34%),
-                    linear-gradient(115deg,#e5f2ff,#e9e9ff 55%,#f1f8ff);
-        border:1px solid #b8d9f5; border-radius:22px; padding:28px 30px;
-        margin:4px 0 22px; box-shadow:0 10px 28px rgba(52,95,160,.12);
-    }
-    .ld-hero h1 {color:#17345c !important;font-size:clamp(26px,3vw,38px);font-weight:850;margin:8px 0;}
-    .ld-hero p {color:#345779 !important;margin:4px 0;}
-    .ld-kicker {color:#087eaa;font-size:11px;letter-spacing:2.5px;font-weight:800;}
-    .ld-panel {background:linear-gradient(135deg,#101e36 0%,#172b49 55%,#123c55 100%);border:1px solid #2879a5;border-radius:18px;padding:20px;margin:8px 0 16px;color:#edf7ff;box-shadow:0 8px 24px rgba(0,0,0,.18);}
-    .ld-panel h3 {color:#e8f7ff !important;}
-    .ld-panel p {color:#b9d9ee !important;}
-    .ld-subject {background:linear-gradient(145deg,#101f36,#173653);border:1px solid #2879a5;border-radius:16px;padding:16px 18px;margin-bottom:8px;color:#eaf6ff;}
-    .ld-plan {background:linear-gradient(110deg,#10243c,#173b58 65%,#204e66);border:1px solid #31b9d5;border-radius:18px;padding:22px;text-align:center;margin:12px 0;color:#eaf6ff;box-shadow:0 8px 24px rgba(0,0,0,.18);}
-    .ld-plan h3 {color:#eaf8ff !important;margin:4px;}
-    .ld-plan p {color:#b9d9ee !important;}
-    </style>
-    """, unsafe_allow_html=True)
-
-
-    # Header
+    .ld-hero{background:radial-gradient(circle at 85% 15%,rgba(34,211,238,.18),transparent 34%),linear-gradient(115deg,#e5f2ff,#e9e9ff 55%,#f1f8ff);border:1px solid #b8d9f5;border-radius:22px;padding:28px 30px;margin:4px 0 22px;box-shadow:0 10px 28px rgba(52,95,160,.12)}
+    .ld-hero h1{color:#17345c!important;font-size:clamp(26px,3vw,38px);font-weight:850;margin:8px 0}.ld-hero p{color:#345779!important;margin:4px 0}
+    .ld-panel{background:linear-gradient(135deg,#101e36,#172b49 55%,#123c55);border:1px solid #2879a5;border-radius:18px;padding:20px;margin:8px 0 16px;color:#edf7ff;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+    .ld-panel h3{color:#e8f7ff!important}.ld-panel p{color:#b9d9ee!important}
+    </style>""", unsafe_allow_html=True)
     st.markdown("""
-    <div class="ld-hero">
-        <div class="ld-kicker">02 / LEARNING INTELLIGENCE</div>
-        <h1>🎓 Learning Dashboard</h1>
-        <p>Track your progress • Understand your strengths • Plan your next steps</p>
-        <p><b>Small steps today. Stronger learning tomorrow.</b></p>
-    </div>
+    <div class="ld-hero"><div style="color:#087eaa;font-size:11px;letter-spacing:2.5px;font-weight:800">02 / LEARNING INTELLIGENCE</div>
+    <h1>🎓 Learning Dashboard</h1><p>Official school marks · Subject progress · Personalized next steps</p>
+    <p><b>Your progress is based on marks entered by an authorized Editor.</b></p></div>
     """, unsafe_allow_html=True)
 
-
-    # Class-wise subjects and saved subject snapshot
-    class_subject_map = {
-        "Class 9": ["Mathematics", "Science", "English", "Gujarati", "Social Science"],
-        "Class 10": ["Mathematics", "Science", "English", "Gujarati", "Social Science"],
-        "Class 11": ["Physics", "Chemistry", "Mathematics", "Biology", "English", "Gujarati"],
-        "Class 12": ["Physics", "Chemistry", "Mathematics", "Biology", "English", "Gujarati"],
-    }
-    student_class = user.get("grade", "Not applicable")
-    class_subjects = class_subject_map.get(student_class, [])
-    if class_subjects:
-        st.markdown(f"### 📚 {student_class} — Subject Progress")
-        st.caption("Subjects are automatically shown according to the class selected during registration.")
-        class_scores = {}
-        class_cols = st.columns(3)
-        for i, subject_name in enumerate(class_subjects):
-            score_key = f"class_subject_score_{user['id']}_{student_class}_{subject_name}"
-            if score_key not in st.session_state:
-                st.session_state[score_key] = 65
-            with class_cols[i % len(class_cols)]:
-                class_scores[subject_name] = st.slider(
-                    subject_name, 0, 100, int(st.session_state[score_key]),
-                    key=score_key
-                )
-        class_average = round(sum(class_scores.values()) / max(len(class_scores), 1), 1)
-        st.metric(f"{student_class} Subject Average", f"{class_average}%")
-        class_df = pd.DataFrame([
-            {"Class": student_class, "Subject": sub, "Score (%)": score,
-             "Status": "Strong" if score >= 75 else ("Growing" if score >= 50 else "Needs support")}
-            for sub, score in class_scores.items()
-        ])
-        class_chart = px.bar(class_df, x="Subject", y="Score (%)", color="Status",
-                            range_y=[0, 100], title=f"{student_class} Subject-wise Progress")
-        class_chart.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                               font_color="#173b62", height=320, margin=dict(t=45,b=15,l=15,r=15))
-        st.plotly_chart(class_chart, use_container_width=True)
-        st.dataframe(class_df, use_container_width=True, hide_index=True)
-        st.download_button(
-            "📥 Download Class Subject Report",
-            data=class_df.to_csv(index=False).encode("utf-8-sig"),
-            file_name=f"{student_class.replace(' ', '_')}_subject_report.csv",
-            mime="text/csv", key=f"class_subject_report_{user['id']}"
-        )
-
-    # Science stream selector is available only to logged-in Class 11/12 students.
-    eligible_stream_student = (user.get("role") == "Student" and user.get("grade") in ("Class 11", "Class 12"))
-    if eligible_stream_student:
-        # Stream selection
-        st.markdown("### 🚀 Choose Your Science Stream")
-        stream_options = ["PCM", "PCB", "PCMB"]
-        current_stream = st.session_state.learning_stream
-        stream_cols = st.columns(3)
-        for col, option, emoji in zip(stream_cols, stream_options, ["⚛️", "🧬", "🔬"]):
-            with col:
-                if st.button(f"{emoji} {option}", use_container_width=True, key=f"learning_stream_btn_{option}"):
-                    st.session_state.learning_stream = option
-                    st.session_state.learning_plan_stream = None
-                    st.rerun()
-
-        stream = st.session_state.learning_stream
-        if stream is None:
-            st.info("Select PCM, PCB or PCMB to open your personalized dashboard.")
-            st.markdown("<div class='ld-panel'><h3 style='text-align:center;color:#eaf6ff'>Your learning journey starts here</h3><p style='text-align:center;color:#b9d9ee'>Subject progress • Personalized practice • Learning reflection</p></div>", unsafe_allow_html=True)
-        else:
-            st.caption(f"Selected stream: **{stream}**")
-            if st.button("↩ Change / Reset Stream", key="learning_reset_stream"):
-                st.session_state.learning_stream = None
-                st.session_state.learning_plan_stream = None
-                st.rerun()
-
-            stream_subjects = {
-                "PCM": [("Physics", "⚛️"), ("Chemistry", "🧪"), ("Mathematics", "📐"), ("English", "📖")],
-                "PCB": [("Physics", "⚛️"), ("Chemistry", "🧪"), ("Biology", "🧬"), ("English", "📖")],
-                "PCMB": [("Physics", "⚛️"), ("Chemistry", "🧪"), ("Mathematics", "📐"), ("Biology", "🧬"), ("English", "📖")],
-            }
-            subjects = stream_subjects[stream]
-
-            st.markdown("### 📚 Subject Performance")
-            st.caption("Enter your recent score (0–100) for each subject.")
-            score_values = {}
-            cols = st.columns(4)
-            for i, (subject, icon) in enumerate(subjects):
-                score_key = f"learning_score_{stream}_{subject}"
-                if score_key not in st.session_state:
-                    st.session_state[score_key] = 65
-                with cols[i % len(cols)]:
-                    st.markdown(f"<div class='ld-subject'><div style='font-size:28px'>{icon}</div><b style='color:#eaf6ff'>{subject}</b></div>", unsafe_allow_html=True)
-                    score_values[subject] = st.slider(subject, 0, 100, int(st.session_state[score_key]), key=f"learning_slider_{stream}_{subject}")
-                    st.session_state[score_key] = score_values[subject]
-                    value = score_values[subject]
-                    if value < 50:
-                        st.warning("Needs support")
-                    elif value < 75:
-                        st.info("Growing")
-                    else:
-                        st.success("Strong")
-
-            overall = round(sum(score_values.values()) / max(len(score_values), 1))
-            strong_count = sum(v >= 75 for v in score_values.values())
-            support_count = sum(v < 50 for v in score_values.values())
-            st.markdown("### 📊 Performance Snapshot")
-            metric_cols = st.columns(3)
-            metric_cols[0].metric("Overall Score", f"{overall}%")
-            metric_cols[1].metric("Strong Subjects", strong_count)
-            metric_cols[2].metric("Needs Support", support_count)
-
-            # Score visualization
-            score_df = pd.DataFrame([{"Subject": subject, "Score": value} for subject, value in score_values.items()])
-            score_chart = px.bar(score_df, x="Subject", y="Score", range_y=[0, 100], color="Score", color_continuous_scale=["#F28AA7", "#F3C66B", "#31B98A"], title="Current Subject Scores")
-            score_chart.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font_color="#173b62", height=330, margin=dict(t=45,b=15,l=15,r=15))
-            score_chart.update_yaxes(gridcolor="#d6e5f3")
-            st.plotly_chart(score_chart, use_container_width=True)
-
-            # Learning plan
-            st.markdown("<div class='ld-plan'><h3>✨ Build My Personalized Learning Plan</h3><p style='color:#b9d9ee'>Recommendations based on the scores you entered</p></div>", unsafe_allow_html=True)
-            if st.button("🚀 GENERATE MY LEARNING PLAN", type="primary", use_container_width=True, key="learning_build_plan"):
-                st.session_state.learning_plan_stream = stream
-                st.session_state.learning_plan_scores = dict(score_values)
-
-            if st.session_state.learning_plan_stream == stream and "learning_plan_scores" in st.session_state:
-                plan_scores = st.session_state.learning_plan_scores
-                st.markdown("### 🎯 Recommended Next Steps")
-                plan_rows = []
-                for subject, value in sorted(plan_scores.items(), key=lambda item: item[1]):
-                    if value < 50:
-                        status, next_step = "Needs support", "Review basics and practice guided questions"
-                        st.warning(f"🔴 **{subject} ({value}%)** — {next_step}")
-                    elif value < 75:
-                        status, next_step = "Growing", "Revise key concepts and try mixed questions"
-                        st.info(f"🟡 **{subject} ({value}%)** — {next_step}")
-                    else:
-                        status, next_step = "Strong", "Keep up revision and attempt challenge questions"
-                        st.success(f"🟢 **{subject} ({value}%)** — {next_step}")
-                    plan_rows.append({"Subject": subject, "Score": value, "Status": status, "Next Step": next_step})
-                plan_df = pd.DataFrame(plan_rows)
-                st.dataframe(plan_df, use_container_width=True, hide_index=True)
-                st.download_button("📥 Download Learning Plan CSV", data=plan_df.to_csv(index=False).encode("utf-8-sig"), file_name=f"learning_plan_{stream}.csv", mime="text/csv", key="learning_plan_csv")
-                st.caption("These are score-based study suggestions, not a trained AI prediction.")
-
-
-            # Weekly journey chart (illustrative values; not historical logs)
-            st.markdown("### 📅 Learning Journey Preview")
-            st.caption("Illustrative weekly chart. It is not yet connected to saved daily activity.")
-            week_days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-            demo_progress = [35, 42, 50, 47, 63, 67, overall]
-            journey_df = pd.DataFrame({"Day": week_days, "Progress": demo_progress})
-            journey_fig = px.line(journey_df, x="Day", y="Progress", markers=True, title="Illustrative Weekly Progress")
-            journey_fig.update_traces(line=dict(color="#168DFF", width=3), marker=dict(size=8, color="#22D3EE"))
-            journey_fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font_color="#173b62", height=300, margin=dict(t=40,b=15,l=15,r=15))
-            journey_fig.update_yaxes(range=[0,100], gridcolor="#d6e5f3")
-            st.plotly_chart(journey_fig, use_container_width=True)
-
-            # Focus suggestion
-            weakest_subject = min(score_values, key=score_values.get)
-            weakest_score = score_values[weakest_subject]
-            st.markdown("### 💡 Smart Study Focus")
-            st.markdown(f"<div class='ld-panel'><h3 style='color:#eaf6ff'>Current focus: {weakest_subject}</h3><p style='color:#b9d9ee'>Score: {weakest_score}%</p><p style='color:#b9d9ee'>Try reviewing key concepts, solving a few practice questions, and checking mistakes. Take regular breaks during study.</p></div>", unsafe_allow_html=True)
-
-            # Quick module pointers (visual, not linked navigation buttons)
-            st.markdown("### ⚡ Quick Actions")
-            qa, qb, qc, qd = st.columns(4)
-            qa.markdown("**🎮**  Quiz Generator")
-            qb.markdown("**🧠**  Mind Power")
-            qc.markdown("**📈**  Performance Analytics")
-            qd.markdown("**🌿**  Health Power")
+    if user.get("role") != "Student":
+        st.info("Student Learning Dashboard displays each student's own school marks. Use Teacher Dashboard or Editor Dashboard for class-wide information.")
     else:
-        st.info("Science Stream dashboard is available for Class 11 and Class 12 student accounts only.")
+        student_class = user.get("grade") or "Not applicable"
+        subject_map = {
+            "Class 6":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
+            "Class 7":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
+            "Class 8":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
+            "Class 9":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
+            "Class 10":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
+            "Class 11":["Physics","Chemistry","Mathematics","Biology","English","Gujarati"],
+            "Class 12":["Physics","Chemistry","Mathematics","Biology","English","Gujarati"],
+        }
+        summaries, raw_marks = summarize_student_marks(DB_PATH, user["id"])
+        by_subject = {item["subject"]: item for item in summaries}
+        if student_class in ("Class 11", "Class 12"):
+            st.markdown("### 🚀 Science Stream View")
+            stream_options = ["PCM", "PCB", "PCMB"]
+            if "learning_stream" not in st.session_state:
+                st.session_state.learning_stream = "PCM"
+            stream = st.segmented_control("Select your stream", stream_options, key="learning_stream_select", default=st.session_state.learning_stream)
+            if stream:
+                st.session_state.learning_stream = stream
+            stream_subjects = {
+                "PCM":["Physics","Chemistry","Mathematics","English"],
+                "PCB":["Physics","Chemistry","Biology","English"],
+                "PCMB":["Physics","Chemistry","Mathematics","Biology","English"],
+            }
+            visible_subjects = stream_subjects.get(st.session_state.learning_stream, stream_subjects["PCM"])
+        else:
+            visible_subjects = subject_map.get(student_class, [])
 
+        st.markdown(f"### 📚 {student_class} — Subject-wise School Performance")
+        if not summaries:
+            st.info("Your school marks will appear here after the Editor enters your test results. You cannot enter or change school marks from the Student account.")
+        else:
+            visible_summaries = [by_subject[x] for x in visible_subjects if x in by_subject]
+            if not visible_summaries:
+                visible_summaries = summaries
+            total_earned = sum(x["marks"] for x in visible_summaries)
+            total_possible = sum(x["total"] for x in visible_summaries)
+            overall = round(100 * total_earned / total_possible, 1) if total_possible else 0
+            strong = sum(1 for x in visible_summaries if x["percentage"] >= 75)
+            support = sum(1 for x in visible_summaries if x["percentage"] < 50)
+            m1,m2,m3,m4 = st.columns(4)
+            m1.metric("School Marks Average", f"{overall}%")
+            m2.metric("Subjects Recorded", len(visible_summaries))
+            m3.metric("Strong Subjects", strong)
+            m4.metric("Need More Practice", support)
 
-# =====================================================
+            chart_df = pd.DataFrame([{"Subject":x["subject"],"Average (%)":x["percentage"],"Exams":x["exams"]} for x in visible_summaries])
+            fig = px.bar(chart_df, x="Subject", y="Average (%)", range_y=[0,100], color="Average (%)", color_continuous_scale=["#F28AA7","#F3C66B","#31B98A"], title="Editor-entered School Exam Performance")
+            fig.update_layout(paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",font_color="#173b62",height=330,margin=dict(t=45,b=15,l=15,r=15))
+            fig.update_yaxes(gridcolor="#d6e5f3")
+            st.plotly_chart(fig, use_container_width=True)
+            st.dataframe(chart_df, use_container_width=True, hide_index=True)
+
+            weakest = min(visible_summaries, key=lambda x:x["percentage"])
+            strongest = max(visible_summaries, key=lambda x:x["percentage"])
+            st.markdown("### 🎯 Personalized Study Focus")
+            st.markdown(f"<div class='ld-panel'><h3>Priority subject: {html.escape(weakest['subject'])}</h3><p>Recorded school average: {weakest['percentage']}% · Review the chapter concepts, solve practice questions, and discuss difficult mistakes with your teacher.</p><p>Current strength: {html.escape(strongest['subject'])} ({strongest['percentage']}%). Keep revising it regularly.</p></div>", unsafe_allow_html=True)
+            plan_rows=[]
+            for item in sorted(visible_summaries,key=lambda x:x["percentage"]):
+                if item["percentage"] < 50: next_step="Rebuild foundations and practise a few basic questions each study session."
+                elif item["percentage"] < 75: next_step="Revise key concepts and solve mixed application questions."
+                else: next_step="Maintain spaced revision and attempt higher-level practice."
+                plan_rows.append({"Subject":item["subject"],"School average":f"{item['percentage']}%","Recommended next step":next_step})
+            st.dataframe(pd.DataFrame(plan_rows),use_container_width=True,hide_index=True)
+
+            st.markdown("### 🧾 School Examination History")
+            history_df = pd.DataFrame(raw_marks)
+            if not history_df.empty:
+                history_df = history_df.rename(columns={"exam_name":"Exam","subject":"Subject","marks":"Marks obtained","total_marks":"Total marks","updated_at":"Last updated"})
+                show_cols=[c for c in ["Exam","Subject","Marks obtained","Total marks","Last updated"] if c in history_df.columns]
+                st.dataframe(history_df[show_cols],use_container_width=True,hide_index=True)
+                st.download_button("⬇️ Download School Marks Report",history_df[show_cols].to_csv(index=False).encode("utf-8-sig"),file_name="school_marks_report.csv",mime="text/csv",key=f"school_marks_report_{user['id']}")
+            st.caption("These are school examination marks entered by an authorized Editor. AI Quiz scores remain in the separate Quiz and Analytics records.")
+
+        st.markdown("### 🔐 Marks permissions")
+        st.caption("Student accounts can view school marks only. Only an authorized Editor can add or update school examination marks. Quiz results are saved separately when a quiz is completed.")
+
 # END LEARNING DASHBOARD
 # =====================================================
 
@@ -2237,7 +2207,10 @@ elif is_teacher and page == T["teacher_dash"]:
 
     all_results = get_user_results()
 
+    st.markdown("### 🏫 School Examination Marks · Read-only")
+    render_school_marks(st, user, DB_PATH)
     render_health_teacher_report(st, students)
+    render_learning_activity_report(st, DB_PATH, students)
 
     a, b, c = st.columns(3)
 
