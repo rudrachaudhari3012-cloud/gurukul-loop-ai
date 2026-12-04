@@ -8,9 +8,6 @@ import secrets
 import io
 import html
 import os
-import json
-import uuid
-import re
 from ai_coach import create_ai_chat, generate_ai_quiz, generate_ncert_chapters, generate_ncert_topics
 import base64
 from pathlib import Path
@@ -21,7 +18,7 @@ def get_base64_image(image_path):
         return base64.b64encode(img_file.read()).decode()
 
 logo_base64 = get_base64_image("logo.png") if Path("logo.png").exists() else ""
-
+from botpress_chat import show_chatbot
 from supabase import create_client
 from health_power import render_health_power, render_health_teacher_report
 from datetime import date, datetime
@@ -61,6 +58,195 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 ) 
 
+# ==========================================
+# AB SCHOOL LOOP AI - PREMIUM CLEAR THEME
+# ==========================================
+
+from pathlib import Path
+import base64
+import streamlit as st
+
+bg_path = Path(__file__).parent / "background.png"
+
+if bg_path.exists():
+    bg = base64.b64encode(bg_path.read_bytes()).decode()
+
+    st.markdown(f"""
+    <style>
+
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+    :root {{
+        --text: #FFFFFF;
+        --muted: #D6E4F5;
+        --cyan: #48E5FF;
+        --blue: #168DFF;
+    }}
+
+    /* BACKGROUND */
+    .stApp {{
+        background:
+            linear-gradient(
+                rgba(3, 9, 27, 0.82),
+                rgba(3, 9, 27, 0.88)
+            ),
+            url("data:image/png;base64,{bg}");
+
+        background-size: cover !important;
+        background-position: center !important;
+        background-attachment: fixed !important;
+        font-family: 'Inter', sans-serif !important;
+    }}
+
+    /* MAIN CONTENT */
+    [data-testid="stAppViewContainer"],
+    [data-testid="stMain"],
+    .main,
+    .block-container {{
+        background: transparent !important;
+    }}
+
+    /* HEADINGS */
+    .stApp h1,
+    .stApp h2,
+    .stApp h3,
+    .stApp h4 {{
+        color: #FFFFFF !important;
+        font-weight: 800 !important;
+        text-shadow: 0 2px 10px rgba(0,0,0,0.5);
+    }}
+
+    /* ALL TEXT */
+    .stApp p,
+    .stApp li,
+    .stApp label,
+    .stApp span,
+    .stMarkdown,
+    [data-testid="stWidgetLabel"] {{
+        color: #F4F8FF !important;
+    }}
+
+    /* SECONDARY TEXT */
+    [data-testid="stCaptionContainer"] {{
+        color: #D6E4F5 !important;
+    }}
+
+    /* SIDEBAR */
+    [data-testid="stSidebar"] {{
+        background: linear-gradient(
+            180deg,
+            #061329,
+            #0B2043,
+            #101633
+        ) !important;
+
+        border-right: 1px solid #168DFF;
+    }}
+
+    [data-testid="stSidebar"] * {{
+        color: #FFFFFF !important;
+    }}
+
+    /* GLASS CARDS */
+    [data-testid="stVerticalBlockBorderWrapper"] {{
+        background: rgba(7, 22, 48, 0.97) !important;
+        border: 1px solid rgba(72, 229, 255, 0.55) !important;
+        border-radius: 18px !important;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+    }}
+
+    /* METRICS */
+    [data-testid="stMetric"] {{
+        background: #0B2043 !important;
+        border: 1px solid #168DFF !important;
+        border-radius: 16px !important;
+        padding: 18px !important;
+    }}
+
+    [data-testid="stMetricLabel"],
+    [data-testid="stMetricLabel"] p {{
+        color: #D6E4F5 !important;
+    }}
+
+    [data-testid="stMetricValue"],
+    [data-testid="stMetricValue"] * {{
+        color: #FFFFFF !important;
+        font-weight: 800 !important;
+    }}
+
+    /* BUTTONS */
+    .stButton > button,
+    .stDownloadButton > button,
+    [data-testid="stFormSubmitButton"] > button {{
+        background: linear-gradient(
+            100deg,
+            #087EFF,
+            #6848D9
+        ) !important;
+
+        color: #FFFFFF !important;
+        border: 1px solid #48E5FF !important;
+        border-radius: 12px !important;
+        font-weight: 700 !important;
+        min-height: 44px;
+    }}
+
+    /* INPUTS */
+    .stTextInput input,
+    .stTextArea textarea,
+    [data-baseweb="select"] > div {{
+        background: #102443 !important;
+        color: #FFFFFF !important;
+        border: 1px solid #48A9FF !important;
+        border-radius: 10px !important;
+    }}
+
+    input::placeholder,
+    textarea::placeholder {{
+        color: #C5D5E9 !important;
+        opacity: 1 !important;
+    }}
+
+    /* TABS */
+    .stTabs [data-baseweb="tab-list"] {{
+        background: #0B1C38 !important;
+        border-radius: 12px;
+    }}
+
+    .stTabs [data-baseweb="tab"] {{
+        color: #FFFFFF !important;
+    }}
+
+    .stTabs [aria-selected="true"] {{
+        color: #48E5FF !important;
+    }}
+
+    /* ALERTS */
+    [data-testid="stAlert"] {{
+        background: #102443 !important;
+    }}
+
+    [data-testid="stAlert"] * {{
+        color: #FFFFFF !important;
+    }}
+
+    /* HEADER */
+    [data-testid="stHeader"] {{
+        background: transparent !important;
+    }}
+
+    /* DIVIDERS */
+    hr {{
+        border-color: rgba(72,229,255,0.3) !important;
+    }}
+
+    </style>
+    """, unsafe_allow_html=True)
+
+else:
+    st.error("background.png not found!")
+
+# =====================================================
 # LANGUAGE
 # =====================================================
 
@@ -170,102 +356,6 @@ def db():
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
-
-
-def _cloud_snapshot_client():
-    """Use the existing cached Supabase service-role client for private backups."""
-    try:
-        return get_supabase_client()
-    except Exception:
-        return None
-
-
-def _database_has_user_data():
-    try:
-        with db() as conn:
-            row = conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()
-            return bool(row and row["n"])
-    except Exception:
-        return False
-
-
-def restore_latest_cloud_snapshot():
-    """Restore the newest cloud backup only when this local database has no users."""
-    if _database_has_user_data():
-        return
-    client = _cloud_snapshot_client()
-    if client is None:
-        return
-    try:
-        result = (client.table("app_db_snapshots")
-                  .select("db_payload,created_at")
-                  .eq("snapshot_id", "latest")
-                  .limit(1).execute())
-        rows = getattr(result, "data", None) or []
-        if not rows:
-            return
-        payload = rows[0].get("db_payload") or {}
-        # Restore the main app database only if this deployment has no accounts yet.
-        if not _database_has_user_data():
-            tables = payload.get("tables", {})
-            with db() as conn:
-                conn.execute("PRAGMA foreign_keys=OFF")
-                for table, records in tables.items():
-                    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(table)) or table == "sqlite_sequence":
-                        continue
-                    if not records:
-                        continue
-                    exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
-                    if not exists:
-                        continue
-                    columns = list(records[0].keys())
-                    if not columns or not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(c)) for c in columns):
-                        continue
-                    col_sql = ",".join('"'+c+'"' for c in columns)
-                    marks = ",".join(["?"] * len(columns))
-                    for record in records:
-                        conn.execute(f'INSERT OR IGNORE INTO "{table}" ({col_sql}) VALUES ({marks})', [record.get(c) for c in columns])
-                conn.execute("PRAGMA foreign_keys=ON")
-        # Restore module data files when Streamlit Cloud has recreated an empty filesystem.
-        for filename, encoded in (payload.get("file_blobs") or {}).items():
-            if filename not in {"health_power_ai.db", "mind_power.db", "mind_power_data.json"}:
-                continue
-            target = Path(filename)
-            if (not target.exists()) or target.stat().st_size == 0:
-                target.write_bytes(base64.b64decode(encoded))
-    except Exception as exc:
-        # Never block sign-in if cloud backup is temporarily unavailable.
-        st.warning(f"Cloud backup restore could not complete: {exc}")
-
-
-def backup_database_to_cloud():
-    """Append a private full SQLite snapshot to Supabase for recovery."""
-    client = _cloud_snapshot_client()
-    if client is None:
-        return False
-    try:
-        payload = {"tables": {}, "file_blobs": {}}
-        with db() as conn:
-            names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()]
-            for table in names:
-                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(table)):
-                    continue
-                rows = conn.execute(f'SELECT * FROM "{table}"').fetchall()
-                payload["tables"][table] = [dict(row) for row in rows]
-        # Include separate module stores used by the current project files.
-        for filename in ("health_power_ai.db", "mind_power.db", "mind_power_data.json"):
-            source = Path(filename)
-            if source.exists() and source.is_file():
-                payload["file_blobs"][filename] = base64.b64encode(source.read_bytes()).decode("ascii")
-        client.table("app_db_snapshots").upsert({
-            "snapshot_id": "latest",
-            "db_payload": payload
-        }, on_conflict="snapshot_id").execute()
-        return True
-    except Exception as exc:
-        # Do not crash the app because backup is temporarily unavailable.
-        st.session_state["cloud_backup_warning"] = str(exc)
-        return False
 
 
 def init_db():
@@ -439,7 +529,7 @@ def save_reflection(user_id, answer):
 
 
 init_db()
-restore_latest_cloud_snapshot()
+init_db()
 
 
 # =====================================================
@@ -825,7 +915,6 @@ if st.session_state.user is None:
                     st.session_state.user = dict(found)
 
                     st.success("Account created successfully!")
-                    backup_database_to_cloud()
                     st.rerun()
 
                 except sqlite3.IntegrityError:
@@ -833,7 +922,8 @@ if st.session_state.user is None:
 
         st.markdown("""
         <div class="small-note">
-        🔒 Student records are stored locally and backed up to the configured private Supabase cloud database.
+        🔒 Local demo: account information and quiz results
+        are stored in the local SQLite database.
         </div>
         """, unsafe_allow_html=True)
 
@@ -857,63 +947,111 @@ def navigate_to(target_page):
     st.session_state["main_navigation"] = target_page
 
 
-# =====================================================
-# AB SCHOOL LOOP AI — CLEAN NAVY / BLUE / PURPLE DASHBOARD
-# =====================================================
 if "ab_theme_mode" not in st.session_state:
-    st.session_state.ab_theme_mode = "Light"
+    st.session_state.ab_theme_mode = "Dark"
 with st.sidebar:
     st.markdown("### Appearance")
-    st.session_state.ab_theme_mode = st.segmented_control(
-        "Theme", ["Light", "Dark"], default=st.session_state.ab_theme_mode,
-        key="ab_theme_toggle"
-    ) or st.session_state.ab_theme_mode
+    st.session_state.ab_theme_mode = st.segmented_control("Theme", ["Dark", "Light"], default=st.session_state.ab_theme_mode, key="ab_theme_toggle") or st.session_state.ab_theme_mode
 
 if st.session_state.ab_theme_mode == "Light":
-    st.markdown(r"""
-    <style>
-    :root{color-scheme:light;--ab-text:#17213c;--ab-muted:#64718a;--ab-card:#fff;--ab-border:#e4e8f1}
-    .stApp{background:radial-gradient(ellipse at 82% 0%,#eeeaff 0%,transparent 32%),linear-gradient(135deg,#f7f8fc,#eef1f8 65%,#f8f9fc)!important;color:var(--ab-text)!important;font-family:Inter,Arial,sans-serif}
+    st.markdown("""<style>
+    :root{color-scheme:light}
+    .stApp{background:radial-gradient(ellipse at 10% 0%,#d9fbf6 0%,transparent 38%),radial-gradient(ellipse at 90% 10%,#e4eaff 0%,transparent 35%),#f3f8ff!important;color:#10233B!important}
     [data-testid="stAppViewContainer"],[data-testid="stMain"],.main,.block-container{background:transparent!important}
-    .block-container{max-width:1480px;padding-top:1.2rem;padding-bottom:3rem}
-    .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp li,.stApp label,.stApp span,.stMarkdown{color:var(--ab-text)}
-    [data-testid="stCaptionContainer"],.stCaption{color:var(--ab-muted)!important}
-    [data-testid="stSidebar"]{background:linear-gradient(180deg,#10132f 0%,#171a43 58%,#25205d 100%)!important;border-right:1px solid #36336e!important}
-    [data-testid="stSidebar"] *{color:#f5f6ff!important}
-    [data-testid="stSidebar"] button{border-radius:11px!important;border:1px solid transparent!important;margin:3px 0!important}
-    [data-testid="stSidebar"] button[kind="primary"]{background:linear-gradient(100deg,#2676e8,#6746d9)!important;border:0!important;box-shadow:0 5px 16px #4354bb40!important}
-    [data-testid="stVerticalBlockBorderWrapper"],[data-testid="stExpander"],div[data-testid="stMetric"]{background:#fff!important;border:1px solid #e3e7f0!important;border-radius:16px!important;box-shadow:0 7px 22px #1c2b4b12!important}
-    [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p{color:#66718a!important}
-    [data-testid="stMetricValue"],[data-testid="stMetricValue"] *{color:#17213c!important;font-weight:800!important}
-    .stButton>button,.stDownloadButton>button,[data-testid="stFormSubmitButton"]>button{background:linear-gradient(105deg,#3477e8,#654bd8)!important;color:#fff!important;border:0!important;border-radius:11px!important;font-weight:700!important;min-height:42px}
-    .stTextInput input,.stTextArea textarea,.stNumberInput input,[data-baseweb="select"]>div,[data-baseweb="input"]>div{background:#fff!important;color:#17213c!important;border:1px solid #d5dbea!important;border-radius:10px!important}
-    [data-testid="stAlert"]{background:#f0f4ff!important;border:1px solid #dce4fa!important;border-radius:12px!important}
-    [data-testid="stAlert"] *{color:#263656!important}
-    [data-testid="stTabs"] button{color:#485775!important}
-    [data-testid="stTabs"] button[aria-selected="true"]{color:#4f54c8!important;border-bottom-color:#5d55db!important}
-    </style>
-    """,unsafe_allow_html=True)
+    .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp li,.stApp label,.stApp span,.stMarkdown{color:#10233B!important;text-shadow:none!important}
+    [data-testid="stSidebar"]{background:linear-gradient(180deg,#ffffff,#eaf5ff)!important;border-right:1px solid #36D9C5!important;transition:transform .28s ease,width .28s ease,margin .28s ease!important}
+    [data-testid="stSidebar"] *{color:#10233B!important}
+    [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"]{background:rgba(255,255,255,.92)!important;border:1px solid #b8e9e5!important;box-shadow:0 8px 24px #193b5b12!important}
+    [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p{color:#36516c!important}[data-testid="stMetricValue"],[data-testid="stMetricValue"] *{color:#10233B!important}
+    .stButton>button,.stDownloadButton>button,[data-testid="stFormSubmitButton"]>button{background:linear-gradient(100deg,#168DFF,#36D9C5)!important;color:#fff!important;border:0!important;border-radius:12px!important}
+    .stTextInput input,.stTextArea textarea,[data-baseweb="select"]>div{background:#fff!important;color:#10233B!important;border:1px solid #9ccbd8!important}
+    [data-testid="stAlert"]{background:#eaf5ff!important}[data-testid="stAlert"] *{color:#10233B!important}
+    </style>""",unsafe_allow_html=True)
 else:
-    st.markdown(r"""
+    st.markdown("""<style>
+    :root{color-scheme:dark}
+    .stApp{background:radial-gradient(ellipse at 12% 0%,#123d4c 0%,transparent 34%),radial-gradient(ellipse at 90% 8%,#25214c 0%,transparent 32%),#080F20!important}
+    [data-testid="stSidebar"]{background:linear-gradient(180deg,#080F20,#10233B 60%,#111b38)!important;border-right:1px solid #36D9C566!important;transition:transform .28s ease,width .28s ease,margin .28s ease!important}
+    [data-testid="stSidebar"] button{transition:all .18s ease!important}
+    [data-testid="stSidebar"] button:hover{border-color:#36D9C5!important;transform:translateX(2px)}
+    [data-testid="stSidebar"] button{margin:3px 0;border-radius:12px!important}
+    [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"]{background:rgba(16,35,59,.88)!important;border:1px solid #36D9C544!important;border-radius:16px!important;box-shadow:0 8px 24px #0004!important}
+    </style>""",unsafe_allow_html=True)
+
+
+# =====================================================
+# CYBER AURORA DESIGN SYSTEM — ADAPTIVE LIGHT / DARK
+# =====================================================
+# The selected mode is applied globally so older modules also inherit
+# readable text, controls, cards, tables and navigation styling.
+if st.session_state.ab_theme_mode == "Light":
+    st.markdown("""
     <style>
-    :root{color-scheme:dark;--ab-text:#edf2ff;--ab-muted:#aab5d0}
-    .stApp{background:radial-gradient(ellipse at 82% 0%,#28224f 0%,transparent 34%),linear-gradient(135deg,#0b1023,#111832 65%,#101329)!important;color:var(--ab-text)!important;font-family:Inter,Arial,sans-serif}
-    [data-testid="stAppViewContainer"],[data-testid="stMain"],.main,.block-container{background:transparent!important}
-    .block-container{max-width:1480px;padding-top:1.2rem;padding-bottom:3rem}
-    .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp li,.stApp label,.stApp span,.stMarkdown{color:var(--ab-text)}
-    [data-testid="stCaptionContainer"]{color:var(--ab-muted)!important}
-    [data-testid="stSidebar"]{background:linear-gradient(180deg,#10132f,#171a43 58%,#25205d)!important;border-right:1px solid #4b468d!important}
-    [data-testid="stSidebar"] *{color:#f5f6ff!important}
-    [data-testid="stSidebar"] button[kind="primary"]{background:linear-gradient(100deg,#2676e8,#6746d9)!important;border:0!important}
-    [data-testid="stVerticalBlockBorderWrapper"],[data-testid="stExpander"],div[data-testid="stMetric"]{background:#171f39!important;border:1px solid #303b5b!important;border-radius:16px!important;box-shadow:0 7px 22px #0003!important}
-    [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p{color:#aab5d0!important}
-    [data-testid="stMetricValue"],[data-testid="stMetricValue"] *{color:#f4f6ff!important;font-weight:800!important}
-    .stButton>button,.stDownloadButton>button,[data-testid="stFormSubmitButton"]>button{background:linear-gradient(105deg,#3477e8,#654bd8)!important;color:#fff!important;border:0!important;border-radius:11px!important;font-weight:700!important}
-    .stTextInput input,.stTextArea textarea,.stNumberInput input,[data-baseweb="select"]>div,[data-baseweb="input"]>div{background:#17213b!important;color:#f4f6ff!important;border:1px solid #3b4b70!important;border-radius:10px!important}
-    [data-testid="stAlert"]{background:#1b2948!important;border:1px solid #354a70!important}
-    [data-testid="stAlert"] *{color:#edf2ff!important}
+    :root {
+      color-scheme: light;
+      --ab-bg: #F3F7FC; --ab-surface: rgba(255,255,255,.94);
+      --ab-surface-2: #EAF2FB; --ab-text: #142B45;
+      --ab-muted: #536B84; --ab-border: #C9D9E8;
+      --ab-accent: #147CE5; --ab-accent-2: #18B7A5;
+      --ab-shadow: 0 12px 34px rgba(27,65,105,.09);
+    }
+    .stApp { background: radial-gradient(ellipse at 8% 0%,#D8F7F1 0%,transparent 34%), radial-gradient(ellipse at 94% 5%,#E2EAFF 0%,transparent 34%), linear-gradient(135deg,#F7FAFF,#EDF4FB 55%,#F7FBFF) !important; color:var(--ab-text)!important; }
+    [data-testid="stAppViewContainer"],[data-testid="stMain"],.main,.block-container { background:transparent!important; }
+    .block-container { max-width: 1440px; padding-top: 1.6rem; padding-bottom: 3rem; }
+    .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp li,.stApp label,.stApp span,.stMarkdown,.stCaption { color:var(--ab-text); text-shadow:none!important; }
+    .stApp [data-testid="stCaptionContainer"],.stApp small { color:var(--ab-muted)!important; }
+    [data-testid="stSidebar"] { background:linear-gradient(180deg,#FFFFFF 0%,#F1F7FD 56%,#E8F5F6 100%)!important; border-right:1px solid #BFD9E8!important; box-shadow:8px 0 30px rgba(26,65,100,.05); }
+    [data-testid="stSidebar"] * { color:#18334F; }
+    [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"],[data-testid="stExpander"] { background:var(--ab-surface)!important; border:1px solid var(--ab-border)!important; border-radius:17px!important; box-shadow:var(--ab-shadow)!important; }
+    [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p { color:#58718A!important; }
+    [data-testid="stMetricValue"],[data-testid="stMetricValue"] * { color:#102D4B!important; }
+    .stButton>button,.stDownloadButton>button,[data-testid="stFormSubmitButton"]>button { background:linear-gradient(105deg,#147CE5,#16B9A6)!important; color:white!important; border:0!important; border-radius:12px!important; font-weight:700!important; box-shadow:0 5px 15px rgba(20,124,229,.16); transition:transform .18s ease,box-shadow .18s ease; }
+    .stButton>button:hover,.stDownloadButton>button:hover,[data-testid="stFormSubmitButton"]>button:hover { transform:translateY(-1px); box-shadow:0 9px 20px rgba(20,124,229,.22); }
+    .stTextInput input,.stTextArea textarea,.stNumberInput input,[data-baseweb="select"]>div,[data-baseweb="input"]>div { background:#FFFFFF!important; color:#142B45!important; border:1px solid #B8CCDE!important; border-radius:11px!important; }
+    [data-testid="stDataFrame"],[data-testid="stTable"] { background:#FFFFFF!important; border:1px solid var(--ab-border); border-radius:14px; }
+    [data-testid="stAlert"] { background:#EFF6FC!important; border:1px solid #C8DCEB!important; border-radius:13px!important; }
+    [data-testid="stAlert"] * { color:#18334F!important; }
+    [data-testid="stTabs"] button { color:#38536D!important; }
+    [data-testid="stTabs"] button[aria-selected="true"] { color:#087B91!important; border-bottom-color:#18B7A5!important; }
+    .ld-panel { background:linear-gradient(135deg,#E6F2FF,#E5F8F4)!important; border:1px solid #B9DCE6!important; color:#173653!important; box-shadow:0 10px 26px rgba(28,75,110,.08)!important; }
+    .ld-panel h3,.ld-panel p { color:#173653!important; }
     </style>
-    """,unsafe_allow_html=True)
+    """, unsafe_allow_html=True)
+else:
+    st.markdown("""
+    <style>
+    :root {
+      color-scheme: dark;
+      --ab-bg: #07111F; --ab-surface: rgba(15,31,53,.92);
+      --ab-surface-2: #142A45; --ab-text: #EDF6FF;
+      --ab-muted: #A9BED3; --ab-border: rgba(70,190,220,.25);
+      --ab-accent: #36D9F5; --ab-accent-2: #6BE7C8;
+      --ab-shadow: 0 14px 36px rgba(0,0,0,.22);
+    }
+    .stApp { background:radial-gradient(ellipse at 9% 0%,#123C4B 0%,transparent 34%),radial-gradient(ellipse at 92% 7%,#28224E 0%,transparent 32%),linear-gradient(135deg,#07111F,#0A172A 58%,#0C1830)!important; color:var(--ab-text)!important; }
+    [data-testid="stAppViewContainer"],[data-testid="stMain"],.main,.block-container { background:transparent!important; }
+    .block-container { max-width:1440px; padding-top:1.6rem; padding-bottom:3rem; }
+    .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp li,.stApp label,.stApp span,.stMarkdown { color:var(--ab-text); }
+    .stApp [data-testid="stCaptionContainer"],.stApp small { color:var(--ab-muted)!important; }
+    [data-testid="stSidebar"] { background:linear-gradient(180deg,#07111F 0%,#10243D 58%,#142344 100%)!important; border-right:1px solid rgba(54,217,245,.28)!important; box-shadow:8px 0 30px rgba(0,0,0,.12); }
+    [data-testid="stSidebar"] * { color:#EAF6FF; }
+    [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"],[data-testid="stExpander"] { background:var(--ab-surface)!important; border:1px solid var(--ab-border)!important; border-radius:17px!important; box-shadow:var(--ab-shadow)!important; }
+    [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p { color:#A9C3D9!important; }
+    [data-testid="stMetricValue"],[data-testid="stMetricValue"] * { color:#F3FAFF!important; }
+    .stButton>button,.stDownloadButton>button,[data-testid="stFormSubmitButton"]>button { background:linear-gradient(105deg,#1678D7,#16AFA5)!important; color:#FFFFFF!important; border:1px solid rgba(94,224,239,.28)!important; border-radius:12px!important; font-weight:700!important; transition:transform .18s ease,box-shadow .18s ease; }
+    .stButton>button:hover,.stDownloadButton>button:hover,[data-testid="stFormSubmitButton"]>button:hover { transform:translateY(-1px); box-shadow:0 8px 24px rgba(22,175,165,.2); }
+    .stTextInput input,.stTextArea textarea,.stNumberInput input,[data-baseweb="select"]>div,[data-baseweb="input"]>div { background:#10243B!important; color:#F2F8FF!important; border:1px solid #31516E!important; border-radius:11px!important; }
+    [data-testid="stDataFrame"],[data-testid="stTable"] { background:#0E2037!important; border:1px solid var(--ab-border); border-radius:14px; }
+    [data-testid="stAlert"] { background:#132A43!important; border:1px solid #315777!important; border-radius:13px!important; }
+    [data-testid="stAlert"] * { color:#EAF6FF!important; }
+    [data-testid="stTabs"] button { color:#BBD0E3!important; }
+    [data-testid="stTabs"] button[aria-selected="true"] { color:#65E7EE!important; border-bottom-color:#36D9F5!important; }
+    .ld-hero { background:radial-gradient(circle at 85% 15%,rgba(34,211,238,.19),transparent 34%),linear-gradient(115deg,#10243E,#182C4B 55%,#123D50)!important; border:1px solid #2D7798!important; }
+    .ld-hero h1,.ld-hero p { color:#F1F8FF!important; }
+    .ld-panel { background:linear-gradient(135deg,#10233C,#172E4B 55%,#124052)!important; border:1px solid #2879A5!important; color:#EDF7FF!important; }
+    .ld-panel h3 { color:#E8F7FF!important; }.ld-panel p { color:#B9D9EE!important; }
+    </style>
+    """, unsafe_allow_html=True)
 
 with st.sidebar:
 
@@ -1023,6 +1161,27 @@ def style_chart(fig):
 # AI CONCEPT MAPPER
 # =====================================================
 if page == T["concept_mapper"]:
+    def _concept_gemini_key():
+        try:
+            key = st.secrets.get("GEMINI_API_KEY", "")
+        except Exception:
+            key = ""
+        return str(key or os.getenv("GEMINI_API_KEY", "")).strip()
+
+    # These adapters match the signatures already used by the AI Quiz Generator.
+    # The existing helpers expect the Gemini API key as a positional argument.
+    def _concept_chapters(student_class, subject, edition="2025-26", board=None):
+        api_key = _concept_gemini_key()
+        if not api_key:
+            raise ValueError("GEMINI_API_KEY Streamlit Secrets માં ઉમેરો.")
+        return generate_ncert_chapters(student_class, subject, api_key, edition, board=board)
+
+    def _concept_topics(student_class, subject, chapter, edition="2025-26", board=None):
+        api_key = _concept_gemini_key()
+        if not api_key:
+            raise ValueError("GEMINI_API_KEY Streamlit Secrets માં ઉમેરો.")
+        return generate_ncert_topics(student_class, subject, chapter, api_key, edition, board=board)
+
     def _concept_profile(student_id):
         with db() as conn:
             quizzes = conn.execute("SELECT subject,topic,score,total FROM quiz_results WHERE user_id=? ORDER BY created_at DESC LIMIT 30", (student_id,)).fetchall()
@@ -1038,7 +1197,7 @@ if page == T["concept_mapper"]:
         return profile
     def _log_concept_activity(event_type, subject, chapter, detail):
         log_learning_event(user.get("id"), event_type, subject, chapter, detail, DB_PATH)
-    render_concept_mapper(st, user, generate_ncert_chapters, generate_ncert_topics, _concept_profile, default_language=st.session_state.get("language", "English"), event_logger=_log_concept_activity, supabase_client=get_supabase_client())
+    render_concept_mapper(st, user, _concept_chapters, _concept_topics, _concept_profile, default_language=st.session_state.get("language", "English"), event_logger=_log_concept_activity)
 
 # =====================================================
 # SCHOOL EXAMINATION MARKS
@@ -2590,10 +2749,5 @@ st.markdown("""
     Learn → Recall → Reflect → Improve
 </div>
 """, unsafe_allow_html=True)
-
-
-# Periodic full database backup. Configure app_db_snapshots in Supabase first.
-if st.session_state.get("user"):
-    backup_database_to_cloud()
-    if st.session_state.get("cloud_backup_warning"):
-        st.caption("Cloud backup is temporarily unavailable. Local data remains in this running app; check Supabase setup.")
+# Botpress Chatbot
+show_chatbot()
