@@ -1,7 +1,7 @@
 """AI Concept Mapper + Notebook for AB SCHOOL LOOP AI.
 Uses the existing Gemini API secret and existing NCERT chapter/topic helpers.
 """
-import json, re
+import json, re, html
 import streamlit as st
 from google import genai
 
@@ -35,7 +35,7 @@ def make_concept_map(student_class, subject, chapter, language, topics, profile=
 Language: {LANG_NAMES.get(language, language)}. Topics supplied: {json.dumps(topics, ensure_ascii=False)}.
 Student learning profile (use cautiously, do not label intelligence): {json.dumps(profile or {}, ensure_ascii=False)}.
 Return JSON {{\"chapter_title\":str,\"overview\":str,\"nodes\":[{{\"id\":str,\"title\":str,\"explanation\":str,\"example\":str,\"formula\":str,\"prerequisite\":str,\"practice\":str,\"difficulty\":\"Foundation|Core|Advanced\"}}],\"connections\":[{{\"from\":str,\"to\":str,\"label\":str}}]}}.
-Include all supplied topics, group logically, explain prerequisite relationships, 8-24 nodes according to chapter breadth. Preserve scientific terms and formulas accurately. Adapt explanation depth, examples and hints to profile; do not infer IQ or diagnosis. Use only curriculum-grounded content."""
+Include all supplied topics, group logically, explain prerequisite relationships, 8-24 nodes according to chapter breadth. For every node provide a short category, one suitable emoji icon, 2-4 concise key_points, and clear revision-friendly wording. Preserve scientific terms and formulas accurately. Adapt explanation depth, examples and hints to profile; do not infer IQ or diagnosis. Use only curriculum-grounded content."""
     data = _json_response(prompt, system)
     if not isinstance(data.get("nodes"), list) or not data["nodes"]:
         raise ValueError("AI એ યોગ્ય concept map બનાવ્યો નથી. ફરી પ્રયાસ કરો.")
@@ -52,6 +52,66 @@ Make notes comprehensive but clear; use original explanations, include equations
     if not isinstance(data.get("sections"), list) or not data["sections"]:
         raise ValueError("Notebook યોગ્ય રીતે બની નથી. ફરી પ્રયાસ કરો.")
     return data
+
+def _safe(value):
+    return html.escape(str(value or ""))
+
+
+def _render_poster_map(data, chapter):
+    # Render a colorful, poster-style chapter mind map using Streamlit HTML.
+    nodes = data.get("nodes", []) if isinstance(data, dict) else []
+    palette = [
+        ("#1769e0", "#eaf3ff", "#0b367b"),
+        ("#7c3aed", "#f3eaff", "#4c1d95"),
+        ("#159447", "#eafff0", "#14532d"),
+        ("#e58a00", "#fff5df", "#78350f"),
+        ("#8b35d6", "#f6eaff", "#581c87"),
+        ("#0f9d91", "#e4fffb", "#134e4a"),
+        ("#d62958", "#fff0f4", "#881337"),
+        ("#2563a6", "#eaf5ff", "#12345b"),
+    ]
+    cards = []
+    for i, node in enumerate(nodes):
+        color, pale, ink = palette[i % len(palette)]
+        title = _safe(node.get("title", f"Concept {i+1}"))
+        icon = _safe(node.get("icon", ["💡", "🎯", "📘", "⚖️", "📏", "🧠", "⚡", "🔬"][i % 8]))
+        category = _safe(node.get("category", "KEY CONCEPT"))
+        explanation = _safe(node.get("explanation", ""))
+        points = node.get("key_points", []) or []
+        points_html = "".join(f'<li>{_safe(x)}</li>' for x in points[:4] if str(x).strip())
+        if not points_html and explanation:
+            points_html = f'<li>{explanation}</li>'
+        formula = _safe(node.get("formula", ""))
+        example = _safe(node.get("example", ""))
+        extra = f'<div class="cm-formula">✦ {formula}</div>' if formula else ""
+        if example:
+            extra += f'<div class="cm-example"><b>Example:</b> {example}</div>'
+        cards.append(f'''<section class="cm-card" style="--accent:{color};--pale:{pale};--ink:{ink}">
+          <div class="cm-card-head"><span class="cm-icon">{icon}</span><span class="cm-category">{category}</span></div>
+          <h3>{title}</h3><ul>{points_html}</ul>{extra}
+        </section>''')
+    if not cards:
+        st.info("No concept nodes were returned for this chapter.")
+        return
+    overview = _safe(data.get("overview", "Explore the chapter concepts and their connections."))
+    title = _safe(data.get("chapter_title", chapter))
+    html_map = f'''<style>
+    .cm-poster{{background:radial-gradient(circle at 50% 0%,#e8f4ff 0,#f7fbff 42%,#edf4ff 100%);padding:22px;border:1px solid #cbdcf5;border-radius:26px;color:#14233d;font-family:Arial,sans-serif;}}
+    .cm-hero{{max-width:760px;margin:0 auto 22px;text-align:center;background:linear-gradient(135deg,#071b3a,#123f78 58%,#081a35);color:#fff;border:3px solid #48bde9;border-radius:28px;padding:22px 18px;box-shadow:0 12px 30px #174a7b35;}}
+    .cm-kicker{{font-size:12px;letter-spacing:2px;color:#8ce8ff;font-weight:800}} .cm-hero h2{{font-size:clamp(24px,4vw,38px);margin:8px 0;color:#fff;line-height:1.15}} .cm-hero p{{margin:0;color:#dcecff;font-size:15px;line-height:1.5}}
+    .cm-grid{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;}}
+    .cm-card{{background:var(--pale);border:2px solid var(--accent);border-radius:18px;padding:15px 16px;box-shadow:0 5px 15px #1b376015;min-width:0;}}
+    .cm-card-head{{display:flex;align-items:center;gap:9px;margin-bottom:8px}} .cm-icon{{font-size:25px}} .cm-category{{font-size:10px;font-weight:900;letter-spacing:1.1px;color:var(--ink);text-transform:uppercase}}
+    .cm-card h3{{font-size:18px;line-height:1.25;color:var(--ink);margin:4px 0 9px}} .cm-card ul{{padding-left:19px;margin:0;color:#1d2939;font-size:14px;line-height:1.48}} .cm-card li{{margin:4px 0}}
+    .cm-formula{{margin-top:10px;padding:8px 10px;background:#ffffffc9;border-left:4px solid var(--accent);border-radius:8px;color:#172554;font-weight:700;font-size:13px;overflow-wrap:anywhere}}
+    .cm-example{{margin-top:8px;font-size:13px;line-height:1.4;color:#344054}}
+    .cm-footer{{margin-top:17px;text-align:center;padding:13px;border-radius:15px;background:#071b3a;color:white;font-weight:700;letter-spacing:.3px}}
+    @media(max-width:650px){{.cm-poster{{padding:12px}}.cm-grid{{grid-template-columns:1fr}}.cm-card{{padding:13px}}}}
+    </style>
+    <div class="cm-poster"><div class="cm-hero"><div class="cm-kicker">CLASS-WISE LEARNING • VISUAL REVISION</div><h2>📚 {title}</h2><p>{overview}</p></div>
+    <div class="cm-grid">{''.join(cards)}</div><div class="cm-footer">⭐ UNDERSTAND • CONNECT • REVISE • REMEMBER ⭐</div></div>'''
+    st.markdown(html_map, unsafe_allow_html=True)
+
 
 def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, default_language="English", event_logger=None):
     st.markdown("## 🧠 AI Concept Mapper")
@@ -141,52 +201,56 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
         st.info(data.get("overview", ""))
         map_view = st.radio(
             "Choose your learning map",
-            ["Detailed Concept Map", "⚡ Rapid Revision Map"],
+            ["🌈 Poster Visual Map", "Detailed Concept Map", "⚡ Rapid Revision Map"],
             horizontal=True,
             key="cm_map_view",
-            help="Rapid Revision Map compresses every generated concept into a quick visual scan for last-minute revision.",
+            help="Poster Visual Map gives a colorful infographic-style overview like a chapter revision poster.",
         )
+        poster_view = map_view == "🌈 Poster Visual Map"
         rapid_view = map_view == "⚡ Rapid Revision Map"
-        if rapid_view:
-            st.markdown("#### ⚡ One-look chapter revision")
-            st.caption("Scan the connected map first, then use the quick-recall table below. It is a revision aid, not a replacement for learning the full explanation.")
-        # Graphviz is native to Streamlit and creates an actual connected visual map.
-        if rapid_view:
-            graph = ["digraph ConceptMap {", 'graph [bgcolor="transparent", rankdir=LR, nodesep="0.28", ranksep="0.42", splines=ortho];', 'node [shape=box, style="rounded,filled", fillcolor="#10233B", color="#36D9C5", fontcolor="white", fontname="Arial", fontsize=10, margin="0.13,0.09"];', 'edge [color="#168DFF", fontcolor="#9B7BFF", fontname="Arial", fontsize=8, arrowsize=0.7];']
+        if poster_view:
+            _render_poster_map(data, chapter)
         else:
-            graph = ["digraph ConceptMap {", 'graph [bgcolor="transparent", rankdir=TB, nodesep="0.45", ranksep="0.65"];', 'node [shape=box, style="rounded,filled", fillcolor="#10233B", color="#36D9C5", fontcolor="white", fontname="Arial", margin="0.18,0.12"];', 'edge [color="#168DFF", fontcolor="#9B7BFF", fontname="Arial"];']
-        node_ids = set()
-        for index, node in enumerate(data.get("nodes", []), 1):
-            raw_id = str(node.get("id", f"node_{index}"))
-            nid = re.sub(r"[^A-Za-z0-9_]", "_", raw_id) or f"node_{index}"
-            if nid in node_ids: nid = f"{nid}_{index}"
-            node_ids.add(nid)
-            node["_safe_id"] = nid
-            title = str(node.get("title", nid))
             if rapid_view:
-                # Keep the node short enough to scan quickly while preserving the core idea.
-                idea = re.sub(r"\s+", " ", str(node.get("explanation", ""))).strip()
-                idea = idea[:105] + ("…" if len(idea) > 105 else "")
-                formula = re.sub(r"\s+", " ", str(node.get("formula", ""))).strip()
-                formula = formula[:65] + ("…" if len(formula) > 65 else "")
-                label_parts = [title]
-                if idea:
-                    label_parts.append(idea)
-                if formula:
-                    label_parts.append("Key: " + formula)
-                label = "\n".join(label_parts)
+                st.markdown("#### ⚡ One-look chapter revision")
+                st.caption("Scan the connected map first, then use the quick-recall table below. It is a revision aid, not a replacement for learning the full explanation.")
+            # Graphviz is native to Streamlit and creates an actual connected visual map.
+            if rapid_view:
+                graph = ["digraph ConceptMap {", 'graph [bgcolor="transparent", rankdir=LR, nodesep="0.28", ranksep="0.42", splines=ortho];', 'node [shape=box, style="rounded,filled", fillcolor="#10233B", color="#36D9C5", fontcolor="white", fontname="Arial", fontsize=10, margin="0.13,0.09"];', 'edge [color="#168DFF", fontcolor="#9B7BFF", fontname="Arial", fontsize=8, arrowsize=0.7];']
             else:
-                label = title
-            graph.append(f"{json.dumps(nid)} [label={json.dumps(label, ensure_ascii=False)}];")
-        raw_to_safe = {str(n.get("id", f"node_{i}")): n.get("_safe_id") for i, n in enumerate(data.get("nodes", []), 1)}
-        for edge in data.get("connections", []):
-            a = raw_to_safe.get(str(edge.get("from", "")))
-            b = raw_to_safe.get(str(edge.get("to", "")))
-            if a and b:
-                label = str(edge.get("label", ""))
-                graph.append(f"{json.dumps(a)} -> {json.dumps(b)} [label={json.dumps(label, ensure_ascii=False)}];")
-        graph.append("}")
-        st.graphviz_chart("\n".join(graph), use_container_width=True)
+                graph = ["digraph ConceptMap {", 'graph [bgcolor="transparent", rankdir=TB, nodesep="0.45", ranksep="0.65"];', 'node [shape=box, style="rounded,filled", fillcolor="#10233B", color="#36D9C5", fontcolor="white", fontname="Arial", margin="0.18,0.12"];', 'edge [color="#168DFF", fontcolor="#9B7BFF", fontname="Arial"];']
+            node_ids = set()
+            for index, node in enumerate(data.get("nodes", []), 1):
+                raw_id = str(node.get("id", f"node_{index}"))
+                nid = re.sub(r"[^A-Za-z0-9_]", "_", raw_id) or f"node_{index}"
+                if nid in node_ids: nid = f"{nid}_{index}"
+                node_ids.add(nid)
+                node["_safe_id"] = nid
+                title = str(node.get("title", nid))
+                if rapid_view:
+                    # Keep the node short enough to scan quickly while preserving the core idea.
+                    idea = re.sub(r"\s+", " ", str(node.get("explanation", ""))).strip()
+                    idea = idea[:105] + ("…" if len(idea) > 105 else "")
+                    formula = re.sub(r"\s+", " ", str(node.get("formula", ""))).strip()
+                    formula = formula[:65] + ("…" if len(formula) > 65 else "")
+                    label_parts = [title]
+                    if idea:
+                        label_parts.append(idea)
+                    if formula:
+                        label_parts.append("Key: " + formula)
+                    label = "\n".join(label_parts)
+                else:
+                    label = title
+                graph.append(f"{json.dumps(nid)} [label={json.dumps(label, ensure_ascii=False)}];")
+            raw_to_safe = {str(n.get("id", f"node_{i}")): n.get("_safe_id") for i, n in enumerate(data.get("nodes", []), 1)}
+            for edge in data.get("connections", []):
+                a = raw_to_safe.get(str(edge.get("from", "")))
+                b = raw_to_safe.get(str(edge.get("to", "")))
+                if a and b:
+                    label = str(edge.get("label", ""))
+                    graph.append(f"{json.dumps(a)} -> {json.dumps(b)} [label={json.dumps(label, ensure_ascii=False)}];")
+            graph.append("}")
+            st.graphviz_chart("\n".join(graph), use_container_width=True)
         if rapid_view:
             quick_rows = []
             for node in data.get("nodes", []):
@@ -209,7 +273,7 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
                     mime="text/markdown",
                     key="cm_download_rapid_revision",
                 )
-        else:
+        elif map_view == "Detailed Concept Map":
             for i, node in enumerate(data.get("nodes", []), 1):
                 with st.expander(f"{i}. {node.get('title','Concept')} · {node.get('difficulty','Core')}"):
                     st.write(node.get("explanation", ""))
