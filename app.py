@@ -2,7 +2,6 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
-import sqlite3
 import hashlib
 import secrets
 import io
@@ -17,7 +16,10 @@ def get_base64_image(image_path):
     with open(image_path, "rb") as img_file:
         return base64.b64encode(img_file.read()).decode()
 
-logo_base64 = get_base64_image("logo.png") if Path("logo.png").exists() else ""
+logo_path = Path(__file__).parent / "logo.png"
+logo_base64 = get_base64_image(str(logo_path)) if logo_path.exists() else ""
+sidebar_logo_html = (f'<img src="data:image/png;base64,{logo_base64}" style="width:58px;height:58px;border-radius:50%;object-fit:cover;border:2px solid #7C3AED;box-shadow:0 0 18px #4F46E566;" />' if logo_base64 else '<div class="ab-logo-fallback">AB</div>')
+hero_logo_html = (f'<img src="data:image/png;base64,{logo_base64}" alt="AB School Loop AI logo">' if logo_base64 else '<div class="hero-monogram">AB</div>')
 from botpress_chat import show_chatbot
 from supabase import create_client
 from health_power import render_health_power, render_health_teacher_report
@@ -34,22 +36,23 @@ except ImportError:
     PDF_AVAILABLE = False
 
 APP_TITLE = "AB SCHOOL LOOP AI"
-DB_PATH = "ab_school_loop_ai.db"
 # =====================================================
 # SUPABASE CONNECTION
 # =====================================================
 
 @st.cache_resource
 def get_supabase_client():
+    """Create the server-side Supabase client. Never fall back to local SQLite."""
     try:
-        url = st.secrets["SUPABASE_URL"]
-        key = st.secrets["SUPABASE_SERVICE_ROLE_KEY"]
-
+        url = str(st.secrets["SUPABASE_URL"]).strip()
+        key = str(st.secrets["SUPABASE_SERVICE_ROLE_KEY"]).strip()
+        if not url or not key:
+            raise ValueError("Supabase URL or service role key is empty.")
         return create_client(url, key)
+    except Exception as exc:
+        st.error("Supabase connection is required. Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Streamlit Cloud → Settings → Secrets. No local database fallback is enabled.")
+        st.stop()
 
-    except Exception as e:
-        st.warning("Supabase cloud storage is not configured. Mind Power reports will use local SQLite storage until SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are added to Streamlit Secrets.")
-        return None
 
 st.set_page_config(
     page_title=APP_TITLE,
@@ -58,193 +61,181 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 ) 
 
-# ==========================================
-# AB SCHOOL LOOP AI - PREMIUM CLEAR THEME
-# ==========================================
+SUPABASE = get_supabase_client()
 
-from pathlib import Path
-import base64
-import streamlit as st
 
-bg_path = Path(__file__).parent / "background.png"
+# =====================================================
+# AB SCHOOL LOOP AI — AB SCHOOL CHIKHLI INSPIRED THEME
+# Single fixed theme: no Dark / Light mode switch.
+# =====================================================
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
 
-if bg_path.exists():
-    bg = base64.b64encode(bg_path.read_bytes()).decode()
+:root {
+    --ab-sidebar: #0B0B22;
+    --ab-sidebar-glow: #1E1B4B;
+    --ab-bg: #F8F7FF;
+    --ab-card: #FFFFFF;
+    --ab-primary: #4F46E5;
+    --ab-violet: #7C3AED;
+    --ab-text: #0F0F2D;
+    --ab-muted: #77758F;
+    --ab-math: #4F46E5;
+    --ab-science: #7C3AED;
+    --ab-english: #14B8A6;
+    --ab-gold: #F59E0B;
+    --ab-growth: #8B5CF6;
+}
 
-    st.markdown(f"""
-    <style>
+html, body, [data-testid="stAppViewContainer"], .stApp {
+    background: var(--ab-bg) !important;
+    color: var(--ab-text) !important;
+    font-family: 'Inter', sans-serif !important;
+}
+[data-testid="stMain"], .main, .block-container {
+    background: transparent !important;
+}
+.block-container {
+    max-width: 1460px;
+    padding-top: 1.65rem;
+    padding-bottom: 3rem;
+}
 
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+/* Main typography */
+.stApp h1, .stApp h2, .stApp h3, .stApp h4,
+[data-testid="stMain"] p, [data-testid="stMain"] li,
+[data-testid="stMain"] label, [data-testid="stMain"] [data-testid="stMarkdownContainer"] {
+    color: var(--ab-text);
+    font-family: 'Inter', sans-serif !important;
+}
+[data-testid="stCaptionContainer"], .stCaption, small {
+    color: var(--ab-muted) !important;
+}
 
-    :root {{
-        --text: #FFFFFF;
-        --muted: #D6E4F5;
-        --cyan: #48E5FF;
-        --blue: #168DFF;
-    }}
+/* Fixed dark navy sidebar */
+[data-testid="stSidebar"] {
+    background: linear-gradient(180deg, #0B0B22 0%, #121235 58%, #1E1B4B 100%) !important;
+    border-right: 1px solid rgba(124,58,237,.24) !important;
+    box-shadow: 8px 0 30px rgba(20,18,65,.07);
+}
+[data-testid="stSidebar"] * { color: #F8F7FF !important; }
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] { color: #C7C4E8 !important; }
+[data-testid="stSidebar"] button {
+    border-radius: 11px !important;
+    border: 1px solid rgba(167,139,250,.12) !important;
+    transition: all .22s ease !important;
+}
+[data-testid="stSidebar"] button:hover {
+    background: linear-gradient(105deg,#4F46E5,#7C3AED) !important;
+    border-color: transparent !important;
+    transform: translateX(2px);
+}
+[data-testid="stSidebar"] button[kind="primary"] {
+    background: linear-gradient(105deg,#4F46E5,#7C3AED) !important;
+    border-color: transparent !important;
+    box-shadow: 0 5px 16px rgba(79,70,229,.24);
+}
 
-    /* BACKGROUND */
-    .stApp {{
-        background:
-            linear-gradient(
-                rgba(3, 9, 27, 0.82),
-                rgba(3, 9, 27, 0.88)
-            ),
-            url("data:image/png;base64,{bg}");
+/* White cards and metric surfaces */
+[data-testid="stVerticalBlockBorderWrapper"],
+[data-testid="stMetric"], [data-testid="stExpander"] {
+    background: #FFFFFF !important;
+    border: 1px solid #ECEAF8 !important;
+    border-radius: 16px !important;
+    box-shadow: 0 7px 24px rgba(35,29,91,.055) !important;
+}
+[data-testid="stMetricLabel"], [data-testid="stMetricLabel"] p {
+    color: #77758F !important;
+}
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] * {
+    color: #0F0F2D !important;
+    font-weight: 800 !important;
+}
 
-        background-size: cover !important;
-        background-position: center !important;
-        background-attachment: fixed !important;
-        font-family: 'Inter', sans-serif !important;
-    }}
+/* Buttons */
+.stButton > button, .stDownloadButton > button,
+[data-testid="stFormSubmitButton"] > button {
+    background: linear-gradient(105deg,#4F46E5 0%,#7C3AED 100%) !important;
+    color: #FFFFFF !important;
+    border: 0 !important;
+    border-radius: 11px !important;
+    font-weight: 700 !important;
+    min-height: 42px;
+    box-shadow: 0 5px 14px rgba(79,70,229,.17);
+    transition: transform .2s ease, box-shadow .2s ease !important;
+}
+.stButton > button:hover, .stDownloadButton > button:hover,
+[data-testid="stFormSubmitButton"] > button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 9px 20px rgba(79,70,229,.24);
+}
 
-    /* MAIN CONTENT */
-    [data-testid="stAppViewContainer"],
-    [data-testid="stMain"],
-    .main,
-    .block-container {{
-        background: transparent !important;
-    }}
+/* Inputs */
+.stTextInput input, .stTextArea textarea, .stNumberInput input,
+[data-baseweb="select"] > div, [data-baseweb="input"] > div {
+    background: #FFFFFF !important;
+    color: #0F0F2D !important;
+    border: 1px solid #E1DEF2 !important;
+    border-radius: 10px !important;
+}
+input::placeholder, textarea::placeholder { color: #9693AA !important; }
 
-    /* HEADINGS */
-    .stApp h1,
-    .stApp h2,
-    .stApp h3,
-    .stApp h4 {{
-        color: #FFFFFF !important;
-        font-weight: 800 !important;
-        text-shadow: 0 2px 10px rgba(0,0,0,0.5);
-    }}
+/* Tabs, alerts, tables, progress */
+.stTabs [data-baseweb="tab"] { color: #77758F !important; }
+.stTabs [aria-selected="true"] {
+    color: #4F46E5 !important;
+    border-bottom: 3px solid #7C3AED !important;
+}
+[data-testid="stAlert"] {
+    background: #F1EFFF !important;
+    border: 1px solid #DED9FF !important;
+    border-radius: 12px !important;
+}
+[data-testid="stAlert"] * { color: #28234F !important; }
+[data-testid="stDataFrame"], [data-testid="stTable"] {
+    border: 1px solid #ECEAF8 !important;
+    border-radius: 13px !important;
+    overflow: hidden;
+}
+.stProgress > div > div > div {
+    background: linear-gradient(90deg,#4F46E5,#7C3AED) !important;
+}
+hr { border-color: #E8E5F5 !important; }
 
-    /* ALL TEXT */
-    .stApp p,
-    .stApp li,
-    .stApp label,
-    .stApp span,
-    .stMarkdown,
-    [data-testid="stWidgetLabel"] {{
-        color: #F4F8FF !important;
-    }}
+/* Shared colour utilities for dashboard modules */
+.ab-math { color:#4F46E5 !important; }
+.ab-science { color:#7C3AED !important; }
+.ab-english { color:#14B8A6 !important; }
+.ab-gold { color:#F59E0B !important; }
+.ab-growth { color:#8B5CF6 !important; }
 
-    /* SECONDARY TEXT */
-    [data-testid="stCaptionContainer"] {{
-        color: #D6E4F5 !important;
-    }}
+/* Login / registration hero */
+.hero {
+    background: linear-gradient(120deg,#0B0B22 0%,#1E1B4B 65%,#31206B 100%) !important;
+    border: 1px solid rgba(124,58,237,.45) !important;
+    border-radius: 22px !important;
+    padding: 34px !important;
+    box-shadow: 0 14px 34px rgba(39,29,100,.18) !important;
+}
+.hero h1, .hero p, .hero span { color:#FFFFFF !important; }
+.hero .eyebrow { color:#C4B5FD !important; }
 
-    /* SIDEBAR */
-    [data-testid="stSidebar"] {{
-        background: linear-gradient(
-            180deg,
-            #061329,
-            #0B2043,
-            #101633
-        ) !important;
-
-        border-right: 1px solid #168DFF;
-    }}
-
-    [data-testid="stSidebar"] * {{
-        color: #FFFFFF !important;
-    }}
-
-    /* GLASS CARDS */
-    [data-testid="stVerticalBlockBorderWrapper"] {{
-        background: rgba(7, 22, 48, 0.97) !important;
-        border: 1px solid rgba(72, 229, 255, 0.55) !important;
-        border-radius: 18px !important;
-        box-shadow: 0 8px 24px rgba(0,0,0,0.3);
-    }}
-
-    /* METRICS */
-    [data-testid="stMetric"] {{
-        background: #0B2043 !important;
-        border: 1px solid #168DFF !important;
-        border-radius: 16px !important;
-        padding: 18px !important;
-    }}
-
-    [data-testid="stMetricLabel"],
-    [data-testid="stMetricLabel"] p {{
-        color: #D6E4F5 !important;
-    }}
-
-    [data-testid="stMetricValue"],
-    [data-testid="stMetricValue"] * {{
-        color: #FFFFFF !important;
-        font-weight: 800 !important;
-    }}
-
-    /* BUTTONS */
-    .stButton > button,
-    .stDownloadButton > button,
-    [data-testid="stFormSubmitButton"] > button {{
-        background: linear-gradient(
-            100deg,
-            #087EFF,
-            #6848D9
-        ) !important;
-
-        color: #FFFFFF !important;
-        border: 1px solid #48E5FF !important;
-        border-radius: 12px !important;
-        font-weight: 700 !important;
-        min-height: 44px;
-    }}
-
-    /* INPUTS */
-    .stTextInput input,
-    .stTextArea textarea,
-    [data-baseweb="select"] > div {{
-        background: #102443 !important;
-        color: #FFFFFF !important;
-        border: 1px solid #48A9FF !important;
-        border-radius: 10px !important;
-    }}
-
-    input::placeholder,
-    textarea::placeholder {{
-        color: #C5D5E9 !important;
-        opacity: 1 !important;
-    }}
-
-    /* TABS */
-    .stTabs [data-baseweb="tab-list"] {{
-        background: #0B1C38 !important;
-        border-radius: 12px;
-    }}
-
-    .stTabs [data-baseweb="tab"] {{
-        color: #FFFFFF !important;
-    }}
-
-    .stTabs [aria-selected="true"] {{
-        color: #48E5FF !important;
-    }}
-
-    /* ALERTS */
-    [data-testid="stAlert"] {{
-        background: #102443 !important;
-    }}
-
-    [data-testid="stAlert"] * {{
-        color: #FFFFFF !important;
-    }}
-
-    /* HEADER */
-    [data-testid="stHeader"] {{
-        background: transparent !important;
-    }}
-
-    /* DIVIDERS */
-    hr {{
-        border-color: rgba(72,229,255,0.3) !important;
-    }}
-
-    </style>
-    """, unsafe_allow_html=True)
-
-else:
-    st.error("background.png not found!")
+    .ab-logo-fallback, .hero-monogram {
+        display:flex; align-items:center; justify-content:center;
+        border-radius:50%; font-weight:900; color:#FFFFFF;
+        background:linear-gradient(135deg,#4F46E5,#7C3AED 70%,#A78BFA);
+        border:2px solid rgba(196,181,253,.65);
+        box-shadow:0 0 24px rgba(79,70,229,.32), inset 0 0 18px rgba(255,255,255,.12);
+        letter-spacing:-2px;
+    }
+    .ab-logo-fallback { width:58px; height:58px; font-size:23px; }
+    .hero-monogram { width:132px; height:132px; font-size:54px; position:relative; z-index:2; }
+    @media (max-width: 700px) {
+    .block-container { padding-left: 1rem; padding-right: 1rem; }
+}
+</style>
+""", unsafe_allow_html=True)
 
 # =====================================================
 # LANGUAGE
@@ -349,187 +340,118 @@ TEXT["हिन्दी"] = {
 }
 
 # =====================================================
-# DATABASE
+# SUPABASE DATABASE LAYER
+# All application records are read/written in Supabase Cloud.
 # =====================================================
 
-def db():
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    return conn
+def _cloud_rows(table, filters=None, order_by=None, descending=True, limit=1000, columns="*"):
+    query = SUPABASE.table(table).select(columns)
+    for key, value in (filters or {}).items():
+        query = query.eq(key, value)
+    if order_by:
+        query = query.order(order_by, desc=descending)
+    if limit is not None:
+        query = query.limit(int(limit))
+    response = query.execute()
+    return response.data or []
 
 
-def init_db():
-    with db() as conn:
-        conn.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL,
-            salt TEXT NOT NULL,
-            full_name TEXT NOT NULL,
-            role TEXT NOT NULL,
-            grade TEXT,
-            goal TEXT,
-            energy TEXT,
-            intention TEXT,
-            created_at TEXT NOT NULL
-        )
-        """)
-        conn.execute("""
-        CREATE TABLE IF NOT EXISTS quiz_results (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            subject TEXT NOT NULL,
-            topic TEXT NOT NULL,
-            score INTEGER NOT NULL,
-            total INTEGER NOT NULL,
-            created_at TEXT NOT NULL,
-            FOREIGN KEY(user_id) REFERENCES users(id)
-        )
-        """)
-        conn.execute("""
-        CREATE TABLE IF NOT EXISTS quiz_question_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            subject TEXT NOT NULL,
-            topic TEXT NOT NULL,
-            question TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            FOREIGN KEY(user_id) REFERENCES users(id)
-        )
-        """)
-        conn.execute("""
-        CREATE TABLE IF NOT EXISTS reflections (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            answer TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            FOREIGN KEY(user_id) REFERENCES users(id)
-        )
-        """)
-        conn.execute("""
-        CREATE TABLE IF NOT EXISTS health_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            log_date TEXT NOT NULL,
-            sleep_hours REAL,
-            water_glasses INTEGER,
-            exercise_minutes INTEGER,
-            created_at TEXT NOT NULL,
-            FOREIGN KEY(user_id) REFERENCES users(id)
-        )
-        """)
+def _cloud_insert(table, payload, returning=True):
+    query = SUPABASE.table(table).insert(payload)
+    response = query.execute()
+    return (response.data or []) if returning else True
+
+
+def _safe_user(row):
+    if not row:
+        return None
+    user = dict(row)
+    user.pop("password_hash", None)
+    user.pop("salt", None)
+    return user
+
 
 def password_hash(password, salt):
     return hashlib.pbkdf2_hmac(
-        "sha256",
-        password.encode("utf-8"),
-        salt.encode("utf-8"),
-        180000
+        "sha256", password.encode("utf-8"), salt.encode("utf-8"), 180000
     ).hex()
 
 
 def create_user(username, password, full_name, role, grade):
     salt = secrets.token_hex(16)
-    hashed = password_hash(password, salt)
-
-    with db() as conn:
-        conn.execute("""
-        INSERT INTO users
-        (username,password_hash,salt,full_name,role,grade,goal,energy,intention,created_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?)
-        """, (
-            username.lower().strip(),
-            hashed,
-            salt,
-            full_name.strip(),
-            role,
-            grade,
-            "",
-            "",
-            "",
-            datetime.now().isoformat(timespec="seconds")
-        ))
+    payload = {
+        "username": username.lower().strip(),
+        "password_hash": password_hash(password, salt),
+        "salt": salt,
+        "full_name": full_name.strip(),
+        "role": role,
+        "grade": grade,
+        "goal": "", "energy": "", "intention": "",
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    response = SUPABASE.table("users").insert(payload).execute()
+    return _safe_user((response.data or [None])[0])
 
 
 def authenticate(username, password):
-    with db() as conn:
-        user = conn.execute(
-            "SELECT * FROM users WHERE username=?",
-            (username.lower().strip(),)
-        ).fetchone()
-
-    if not user:
+    rows = _cloud_rows("users", {"username": username.lower().strip()}, limit=1)
+    if not rows:
         return None
+    user = rows[0]
+    check = password_hash(password, user.get("salt", ""))
+    if not secrets.compare_digest(check, str(user.get("password_hash", ""))):
+        return None
+    return _safe_user(user)
 
-    check = password_hash(password, user["salt"])
 
-    return user if secrets.compare_digest(
-        check, user["password_hash"]
-    ) else None
+def get_users(role=None):
+    filters = {"role": role} if role else None
+    return _cloud_rows("users", filters, order_by="full_name", descending=False, limit=5000, columns="id,username,full_name,role,grade,goal,energy,intention,created_at")
 
 
 def get_user_results(user_id=None):
-    with db() as conn:
-        if user_id is None:
-            rows = conn.execute("""
-            SELECT q.*,u.full_name,u.username,u.grade
-            FROM quiz_results q
-            JOIN users u ON q.user_id=u.id
-            ORDER BY q.id DESC
-            """).fetchall()
-        else:
-            rows = conn.execute("""
-            SELECT * FROM quiz_results
-            WHERE user_id=? ORDER BY id DESC
-            """, (user_id,)).fetchall()
-
-    return [dict(r) for r in rows]
+    if user_id is not None:
+        return _cloud_rows("quiz_results", {"user_id": int(user_id)}, order_by="created_at", limit=2000)
+    quizzes = _cloud_rows("quiz_results", order_by="created_at", limit=5000)
+    users = {int(u["id"]): u for u in get_users()}
+    for row in quizzes:
+        profile = users.get(int(row.get("user_id", -1)), {})
+        row["full_name"] = profile.get("full_name", "")
+        row["username"] = profile.get("username", "")
+        row["grade"] = profile.get("grade", "")
+    return quizzes
 
 
 def save_result(user_id, subject, topic, score, total):
-    with db() as conn:
-        conn.execute("""
-        INSERT INTO quiz_results
-        (user_id,subject,topic,score,total,created_at)
-        VALUES(?,?,?,?,?,?)
-        """, (
-            user_id, subject, topic, score, total,
-            datetime.now().isoformat(timespec="seconds")
-        ))
-        
+    payload = {
+        "user_id": int(user_id), "subject": str(subject), "topic": str(topic),
+        "score": int(score), "total": int(total),
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    return _cloud_insert("quiz_results", payload)
+
+
 def get_recent_quiz_questions(user_id, subject, limit=50):
-    with db() as conn:
-        rows = conn.execute(
-            "SELECT question FROM quiz_question_history WHERE user_id=? AND subject=? ORDER BY id DESC LIMIT ?",
-            (user_id, subject, limit)
-        ).fetchall()
-    return [row["question"] for row in rows]
+    rows = _cloud_rows("quiz_question_history", {"user_id": int(user_id), "subject": subject}, order_by="id", limit=limit)
+    return [row.get("question", "") for row in rows]
 
 
 def save_quiz_questions(user_id, subject, topic, questions):
     now = datetime.now().isoformat(timespec="seconds")
-    with db() as conn:
-        conn.executemany(
-            "INSERT INTO quiz_question_history(user_id,subject,topic,question,created_at) VALUES(?,?,?,?,?)",
-            [(user_id, subject, topic, q.get("question", ""), now)
-             for q in questions if q.get("question")]
-        )
+    payload = [{
+        "user_id": int(user_id), "subject": str(subject), "topic": str(topic),
+        "question": str(q.get("question", "")), "created_at": now,
+    } for q in questions if q.get("question")]
+    if payload:
+        return _cloud_insert("quiz_question_history", payload)
+    return []
 
 
 def save_reflection(user_id, answer):
-    with db() as conn:
-        conn.execute("""
-        INSERT INTO reflections(user_id,answer,created_at)
-        VALUES(?,?,?)
-        """, (
-            user_id, answer,
-            datetime.now().isoformat(timespec="seconds")
-        ))
-
-
-init_db()
-init_db()
+    return _cloud_insert("reflections", {
+        "user_id": int(user_id), "answer": str(answer),
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    })
 
 
 # =====================================================
@@ -917,13 +839,16 @@ if st.session_state.user is None:
                     st.success("Account created successfully!")
                     st.rerun()
 
-                except sqlite3.IntegrityError:
-                    st.error("Username already exists.")
+                except Exception as exc:
+                    message = str(exc).lower()
+                    if "duplicate" in message or "unique" in message or "23505" in message:
+                        st.error("Username already exists.")
+                    else:
+                        st.error(f"Account could not be created in Supabase: {type(exc).__name__}")
 
         st.markdown("""
         <div class="small-note">
-        🔒 Local demo: account information and quiz results
-        are stored in the local SQLite database.
+        🔒 Secure cloud storage: account information and learning records are saved in Supabase.
         </div>
         """, unsafe_allow_html=True)
 
@@ -947,117 +872,13 @@ def navigate_to(target_page):
     st.session_state["main_navigation"] = target_page
 
 
-if "ab_theme_mode" not in st.session_state:
-    st.session_state.ab_theme_mode = "Dark"
-with st.sidebar:
-    st.markdown("### Appearance")
-    st.session_state.ab_theme_mode = st.segmented_control("Theme", ["Dark", "Light"], default=st.session_state.ab_theme_mode, key="ab_theme_toggle") or st.session_state.ab_theme_mode
-
-if st.session_state.ab_theme_mode == "Light":
-    st.markdown("""<style>
-    :root{color-scheme:light}
-    .stApp{background:radial-gradient(ellipse at 10% 0%,#d9fbf6 0%,transparent 38%),radial-gradient(ellipse at 90% 10%,#e4eaff 0%,transparent 35%),#f3f8ff!important;color:#10233B!important}
-    [data-testid="stAppViewContainer"],[data-testid="stMain"],.main,.block-container{background:transparent!important}
-    .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp li,.stApp label,.stApp span,.stMarkdown{color:#10233B!important;text-shadow:none!important}
-    [data-testid="stSidebar"]{background:linear-gradient(180deg,#ffffff,#eaf5ff)!important;border-right:1px solid #36D9C5!important;transition:transform .28s ease,width .28s ease,margin .28s ease!important}
-    [data-testid="stSidebar"] *{color:#10233B!important}
-    [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"]{background:rgba(255,255,255,.92)!important;border:1px solid #b8e9e5!important;box-shadow:0 8px 24px #193b5b12!important}
-    [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p{color:#36516c!important}[data-testid="stMetricValue"],[data-testid="stMetricValue"] *{color:#10233B!important}
-    .stButton>button,.stDownloadButton>button,[data-testid="stFormSubmitButton"]>button{background:linear-gradient(100deg,#168DFF,#36D9C5)!important;color:#fff!important;border:0!important;border-radius:12px!important}
-    .stTextInput input,.stTextArea textarea,[data-baseweb="select"]>div{background:#fff!important;color:#10233B!important;border:1px solid #9ccbd8!important}
-    [data-testid="stAlert"]{background:#eaf5ff!important}[data-testid="stAlert"] *{color:#10233B!important}
-    </style>""",unsafe_allow_html=True)
-else:
-    st.markdown("""<style>
-    :root{color-scheme:dark}
-    .stApp{background:radial-gradient(ellipse at 12% 0%,#123d4c 0%,transparent 34%),radial-gradient(ellipse at 90% 8%,#25214c 0%,transparent 32%),#080F20!important}
-    [data-testid="stSidebar"]{background:linear-gradient(180deg,#080F20,#10233B 60%,#111b38)!important;border-right:1px solid #36D9C566!important;transition:transform .28s ease,width .28s ease,margin .28s ease!important}
-    [data-testid="stSidebar"] button{transition:all .18s ease!important}
-    [data-testid="stSidebar"] button:hover{border-color:#36D9C5!important;transform:translateX(2px)}
-    [data-testid="stSidebar"] button{margin:3px 0;border-radius:12px!important}
-    [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"]{background:rgba(16,35,59,.88)!important;border:1px solid #36D9C544!important;border-radius:16px!important;box-shadow:0 8px 24px #0004!important}
-    </style>""",unsafe_allow_html=True)
-
-
-# =====================================================
-# CYBER AURORA DESIGN SYSTEM — ADAPTIVE LIGHT / DARK
-# =====================================================
-# The selected mode is applied globally so older modules also inherit
-# readable text, controls, cards, tables and navigation styling.
-if st.session_state.ab_theme_mode == "Light":
-    st.markdown("""
-    <style>
-    :root {
-      color-scheme: light;
-      --ab-bg: #F3F7FC; --ab-surface: rgba(255,255,255,.94);
-      --ab-surface-2: #EAF2FB; --ab-text: #142B45;
-      --ab-muted: #536B84; --ab-border: #C9D9E8;
-      --ab-accent: #147CE5; --ab-accent-2: #18B7A5;
-      --ab-shadow: 0 12px 34px rgba(27,65,105,.09);
-    }
-    .stApp { background: radial-gradient(ellipse at 8% 0%,#D8F7F1 0%,transparent 34%), radial-gradient(ellipse at 94% 5%,#E2EAFF 0%,transparent 34%), linear-gradient(135deg,#F7FAFF,#EDF4FB 55%,#F7FBFF) !important; color:var(--ab-text)!important; }
-    [data-testid="stAppViewContainer"],[data-testid="stMain"],.main,.block-container { background:transparent!important; }
-    .block-container { max-width: 1440px; padding-top: 1.6rem; padding-bottom: 3rem; }
-    .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp li,.stApp label,.stApp span,.stMarkdown,.stCaption { color:var(--ab-text); text-shadow:none!important; }
-    .stApp [data-testid="stCaptionContainer"],.stApp small { color:var(--ab-muted)!important; }
-    [data-testid="stSidebar"] { background:linear-gradient(180deg,#FFFFFF 0%,#F1F7FD 56%,#E8F5F6 100%)!important; border-right:1px solid #BFD9E8!important; box-shadow:8px 0 30px rgba(26,65,100,.05); }
-    [data-testid="stSidebar"] * { color:#18334F; }
-    [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"],[data-testid="stExpander"] { background:var(--ab-surface)!important; border:1px solid var(--ab-border)!important; border-radius:17px!important; box-shadow:var(--ab-shadow)!important; }
-    [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p { color:#58718A!important; }
-    [data-testid="stMetricValue"],[data-testid="stMetricValue"] * { color:#102D4B!important; }
-    .stButton>button,.stDownloadButton>button,[data-testid="stFormSubmitButton"]>button { background:linear-gradient(105deg,#147CE5,#16B9A6)!important; color:white!important; border:0!important; border-radius:12px!important; font-weight:700!important; box-shadow:0 5px 15px rgba(20,124,229,.16); transition:transform .18s ease,box-shadow .18s ease; }
-    .stButton>button:hover,.stDownloadButton>button:hover,[data-testid="stFormSubmitButton"]>button:hover { transform:translateY(-1px); box-shadow:0 9px 20px rgba(20,124,229,.22); }
-    .stTextInput input,.stTextArea textarea,.stNumberInput input,[data-baseweb="select"]>div,[data-baseweb="input"]>div { background:#FFFFFF!important; color:#142B45!important; border:1px solid #B8CCDE!important; border-radius:11px!important; }
-    [data-testid="stDataFrame"],[data-testid="stTable"] { background:#FFFFFF!important; border:1px solid var(--ab-border); border-radius:14px; }
-    [data-testid="stAlert"] { background:#EFF6FC!important; border:1px solid #C8DCEB!important; border-radius:13px!important; }
-    [data-testid="stAlert"] * { color:#18334F!important; }
-    [data-testid="stTabs"] button { color:#38536D!important; }
-    [data-testid="stTabs"] button[aria-selected="true"] { color:#087B91!important; border-bottom-color:#18B7A5!important; }
-    .ld-panel { background:linear-gradient(135deg,#E6F2FF,#E5F8F4)!important; border:1px solid #B9DCE6!important; color:#173653!important; box-shadow:0 10px 26px rgba(28,75,110,.08)!important; }
-    .ld-panel h3,.ld-panel p { color:#173653!important; }
-    </style>
-    """, unsafe_allow_html=True)
-else:
-    st.markdown("""
-    <style>
-    :root {
-      color-scheme: dark;
-      --ab-bg: #07111F; --ab-surface: rgba(15,31,53,.92);
-      --ab-surface-2: #142A45; --ab-text: #EDF6FF;
-      --ab-muted: #A9BED3; --ab-border: rgba(70,190,220,.25);
-      --ab-accent: #36D9F5; --ab-accent-2: #6BE7C8;
-      --ab-shadow: 0 14px 36px rgba(0,0,0,.22);
-    }
-    .stApp { background:radial-gradient(ellipse at 9% 0%,#123C4B 0%,transparent 34%),radial-gradient(ellipse at 92% 7%,#28224E 0%,transparent 32%),linear-gradient(135deg,#07111F,#0A172A 58%,#0C1830)!important; color:var(--ab-text)!important; }
-    [data-testid="stAppViewContainer"],[data-testid="stMain"],.main,.block-container { background:transparent!important; }
-    .block-container { max-width:1440px; padding-top:1.6rem; padding-bottom:3rem; }
-    .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp li,.stApp label,.stApp span,.stMarkdown { color:var(--ab-text); }
-    .stApp [data-testid="stCaptionContainer"],.stApp small { color:var(--ab-muted)!important; }
-    [data-testid="stSidebar"] { background:linear-gradient(180deg,#07111F 0%,#10243D 58%,#142344 100%)!important; border-right:1px solid rgba(54,217,245,.28)!important; box-shadow:8px 0 30px rgba(0,0,0,.12); }
-    [data-testid="stSidebar"] * { color:#EAF6FF; }
-    [data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stMetric"],[data-testid="stExpander"] { background:var(--ab-surface)!important; border:1px solid var(--ab-border)!important; border-radius:17px!important; box-shadow:var(--ab-shadow)!important; }
-    [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p { color:#A9C3D9!important; }
-    [data-testid="stMetricValue"],[data-testid="stMetricValue"] * { color:#F3FAFF!important; }
-    .stButton>button,.stDownloadButton>button,[data-testid="stFormSubmitButton"]>button { background:linear-gradient(105deg,#1678D7,#16AFA5)!important; color:#FFFFFF!important; border:1px solid rgba(94,224,239,.28)!important; border-radius:12px!important; font-weight:700!important; transition:transform .18s ease,box-shadow .18s ease; }
-    .stButton>button:hover,.stDownloadButton>button:hover,[data-testid="stFormSubmitButton"]>button:hover { transform:translateY(-1px); box-shadow:0 8px 24px rgba(22,175,165,.2); }
-    .stTextInput input,.stTextArea textarea,.stNumberInput input,[data-baseweb="select"]>div,[data-baseweb="input"]>div { background:#10243B!important; color:#F2F8FF!important; border:1px solid #31516E!important; border-radius:11px!important; }
-    [data-testid="stDataFrame"],[data-testid="stTable"] { background:#0E2037!important; border:1px solid var(--ab-border); border-radius:14px; }
-    [data-testid="stAlert"] { background:#132A43!important; border:1px solid #315777!important; border-radius:13px!important; }
-    [data-testid="stAlert"] * { color:#EAF6FF!important; }
-    [data-testid="stTabs"] button { color:#BBD0E3!important; }
-    [data-testid="stTabs"] button[aria-selected="true"] { color:#65E7EE!important; border-bottom-color:#36D9F5!important; }
-    .ld-hero { background:radial-gradient(circle at 85% 15%,rgba(34,211,238,.19),transparent 34%),linear-gradient(115deg,#10243E,#182C4B 55%,#123D50)!important; border:1px solid #2D7798!important; }
-    .ld-hero h1,.ld-hero p { color:#F1F8FF!important; }
-    .ld-panel { background:linear-gradient(135deg,#10233C,#172E4B 55%,#124052)!important; border:1px solid #2879A5!important; color:#EDF7FF!important; }
-    .ld-panel h3 { color:#E8F7FF!important; }.ld-panel p { color:#B9D9EE!important; }
-    </style>
-    """, unsafe_allow_html=True)
+# Fixed AB School Chikhli-inspired theme is applied globally above.
 
 with st.sidebar:
 
     st.markdown(f"""
     <div style="padding:8px 0 15px;">
-        <img src="data:image/png;base64,{logo_base64}" style="width:58px;height:58px;border-radius:50%;object-fit:cover;border:2px solid #36D9C5;box-shadow:0 0 18px #168dff66;" />
+        {sidebar_logo_html}
         <div style="font-size:19px;font-weight:800;margin-top:8px;">
             AB SCHOOL<br>LOOP AI
         </div>
@@ -1103,7 +924,7 @@ with st.sidebar:
     page = st.session_state["main_navigation"]
 
     # Track which learning sections each signed-in user opens.
-    log_page_visit(user.get("id"), page, DB_PATH)
+    log_page_visit(user.get("id"), page, SUPABASE)
 
     st.divider()
 
@@ -1183,27 +1004,24 @@ if page == T["concept_mapper"]:
         return generate_ncert_topics(student_class, subject, chapter, api_key, edition, board=board)
 
     def _concept_profile(student_id):
-        with db() as conn:
-            quizzes = conn.execute("SELECT subject,topic,score,total FROM quiz_results WHERE user_id=? ORDER BY created_at DESC LIMIT 30", (student_id,)).fetchall()
-        profile = {"recent_quiz_results":[{"subject":r["subject"],"topic":r["topic"],"percent":round(100*r["score"]/max(1,r["total"]))} for r in quizzes]}
-        # Mind Power scores are used only as practice-history signals, never as IQ or intelligence labels.
+        quizzes = _cloud_rows("quiz_results", {"user_id": int(student_id)}, order_by="created_at", limit=30)
+        profile = {"recent_quiz_results": [{"subject": r["subject"], "topic": r["topic"], "percent": round(100 * r["score"] / max(1, r["total"]))} for r in quizzes]}
+        # Practice records are learning signals only, not IQ or intelligence labels.
         try:
-            with sqlite3.connect("mind_power.db") as mp:
-                mp.row_factory = sqlite3.Row
-                rows = mp.execute("SELECT game,accuracy,played_at FROM results WHERE username=? ORDER BY played_at DESC LIMIT 30", (str(user.get("username", "")).strip().lower(),)).fetchall()
-            profile["mind_power_practice"] = [{"game":r["game"],"accuracy":r["accuracy"],"date":r["played_at"]} for r in rows]
+            rows = _cloud_rows("mind_power_results", {"username": str(user.get("username", "")).strip().lower()}, order_by="played_at", limit=30)
+            profile["mind_power_practice"] = [{"game": r.get("game"), "accuracy": r.get("accuracy"), "date": r.get("played_at")} for r in rows]
         except Exception:
             profile["mind_power_practice"] = []
         return profile
     def _log_concept_activity(event_type, subject, chapter, detail):
-        log_learning_event(user.get("id"), event_type, subject, chapter, detail, DB_PATH)
-    render_concept_mapper(st, user, _concept_chapters, _concept_topics, _concept_profile, default_language=st.session_state.get("language", "English"), event_logger=_log_concept_activity)
+        log_learning_event(user.get("id"), event_type, subject, chapter, detail, SUPABASE)
+    render_concept_mapper(st, user, _concept_chapters, _concept_topics, _concept_profile, default_language=st.session_state.get("language", "English"), event_logger=_log_concept_activity, supabase_client=SUPABASE)
 
 # =====================================================
 # SCHOOL EXAMINATION MARKS
 # =====================================================
 if page == T["school_marks"]:
-    render_school_marks(st, user, DB_PATH)
+    render_school_marks(st, user, SUPABASE)
 
 # =====================================================
 # EDITOR DASHBOARD
@@ -1211,11 +1029,10 @@ if page == T["school_marks"]:
 if is_editor and page == T["editor_dash"]:
     st.markdown("## 🛡️ Editor Dashboard")
     st.caption("Authorized school data management")
-    render_school_marks(st, user, DB_PATH)
-    with db() as _editor_con:
-        _editor_students = [dict(r) for r in _editor_con.execute("SELECT id,full_name,grade FROM users WHERE role='Student' ORDER BY full_name").fetchall()]
-    render_health_teacher_report(st, _editor_students)
-    render_learning_activity_report(st, DB_PATH, _editor_students)
+    render_school_marks(st, user, SUPABASE)
+    _editor_students = get_users("Student")
+    render_health_teacher_report(st, _editor_students, SUPABASE)
+    render_learning_activity_report(st, SUPABASE, _editor_students)
 
 # =====================================================
 # HEALTH POWER AI
@@ -1223,7 +1040,8 @@ if is_editor and page == T["editor_dash"]:
 if page == T["health"]:
     render_health_power(
         st,
-        student_id=str(user["id"])
+        student_id=str(user["id"]),
+        supabase_client=SUPABASE
     )
 
  
@@ -1231,7 +1049,7 @@ if page == T["health"]:
 # MIND POWER DASHBOARD
 # =====================================================
 if page == T["mind"]:
-    render_mind_power(user, get_supabase_client())
+    render_mind_power(user, SUPABASE)
 
 
 # =====================================================
@@ -1244,241 +1062,228 @@ if page == T["overview"]:
     st.markdown("""
     <style>
     .home-hero {
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        min-height: 265px;
+        padding: 34px 38px;
+        margin: 2px 0 24px;
+        border-radius: 25px;
+        border: 1px solid rgba(124,58,237,.32);
         background:
-        radial-gradient(circle at 15% 50%, rgba(0,210,255,.24),transparent 34%),
-        radial-gradient(circle at 85% 10%, rgba(63,105,255,.22),transparent 36%),
-        linear-gradient(115deg,#06152f,#0b2348 58%,#101b3b) !important;
-        border:1px solid #168dff !important;
-        border-radius:22px;
-        padding:28px;
-        min-height:205px;
-        box-shadow:0 10px 30px rgba(0,80,180,.25);
-        position:relative;
-        overflow:hidden;
+            radial-gradient(circle at 78% 18%,rgba(124,58,237,.38),transparent 30%),
+            radial-gradient(circle at 92% 92%,rgba(79,70,229,.30),transparent 34%),
+            linear-gradient(112deg,#0B0B22 0%,#171642 54%,#30206A 100%);
+        box-shadow: 0 18px 42px rgba(30,27,75,.17);
     }
-
-
-    .home-hero h1 {
-        color:#F4F8FF !important;
-        font-size:clamp(25px,3vw,38px);
-        font-weight:850;
-        margin:12px 0 5px;
-        text-shadow:0 2px 12px rgba(0,190,255,.22);
+    .home-hero:before {
+        content:"";
+        position:absolute;
+        inset:0;
+        z-index:-1;
+        opacity:.20;
+        background-image: radial-gradient(rgba(255,255,255,.72) .8px,transparent .8px);
+        background-size: 19px 19px;
+        mask-image: linear-gradient(90deg,transparent 15%,black 100%);
     }
-
-    .home-hero p {
-        color:#C6DDF7 !important;
-        font-size:16px;
-        margin:5px 0;
+    .home-hero:after {
+        content:"";
+        position:absolute;
+        width:360px;
+        height:360px;
+        right:6%;
+        top:-190px;
+        border:1px solid rgba(196,181,253,.24);
+        border-radius:50%;
+        box-shadow:0 0 0 28px rgba(196,181,253,.035),0 0 0 58px rgba(196,181,253,.025);
+        z-index:-1;
     }
-
+    .hero-copy { position:relative; z-index:2; max-width:760px; }
     .hero-label {
-        display:inline-block;
-        background:rgba(0,180,255,.15);
-        color:#00d4ff;
-        padding:7px 15px;
-        border-radius:30px;
+        display:inline-flex;
+        align-items:center;
+        gap:8px;
+        padding:7px 13px;
+        border-radius:999px;
+        color:#DDD6FE !important;
+        background:rgba(167,139,250,.14);
+        border:1px solid rgba(196,181,253,.25);
+        font-size:11px;
         font-weight:800;
-        font-size:13px;
+        letter-spacing:1.55px;
     }
-
+    .home-hero h1 {
+        color:#FFFFFF !important;
+        font-size:clamp(28px,4vw,43px);
+        line-height:1.12;
+        letter-spacing:-1.25px;
+        font-weight:900;
+        margin:17px 0 8px;
+        text-shadow:none !important;
+    }
+    .hero-motto {
+        color:#E9E5FF !important;
+        font-size:clamp(17px,2vw,22px);
+        font-weight:800;
+        letter-spacing:.2px;
+        margin:0 0 10px;
+    }
+    .hero-motto .learn { color:#A5B4FC !important; }
+    .hero-motto .grow { color:#C4B5FD !important; }
+    .hero-motto .thrive { color:#5EEAD4 !important; }
+    .hero-description {
+        color:#D5D1F0 !important;
+        font-size:14px;
+        line-height:1.7;
+        max-width:620px;
+        margin:0 0 17px;
+    }
+    .hero-tags { display:flex; flex-wrap:wrap; gap:8px; margin-top:17px; }
+    .hero-tag {
+        display:inline-flex;
+        align-items:center;
+        gap:6px;
+        padding:7px 11px;
+        border:1px solid rgba(221,214,254,.19);
+        border-radius:9px;
+        background:rgba(255,255,255,.075);
+        color:#F5F3FF !important;
+        font-size:11px;
+        font-weight:700;
+        letter-spacing:.25px;
+    }
     .hero-art {
         position:absolute;
-        right:25px;
-        top:25px;
-        font-size:95px;
-        filter:drop-shadow(0 8px 12px rgba(80,80,200,.2));
+        right:5.5%;
+        top:50%;
+        transform:translateY(-50%);
+        width:220px;
+        height:220px;
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        border-radius:50%;
+        background:radial-gradient(circle,rgba(196,181,253,.17),rgba(124,58,237,.06) 58%,transparent 70%);
     }
-
+    .hero-art:before {
+        content:""; position:absolute; inset:8px; border-radius:50%;
+        background:radial-gradient(circle,rgba(124,58,237,.24),rgba(79,70,229,.08) 52%,transparent 72%);
+        animation:heroPulse 4s ease-in-out infinite;
+    }
+    .hero-orbit {
+        position:absolute;
+        width:205px;
+        height:205px;
+        border:1px solid rgba(196,181,253,.38);
+        border-radius:50%;
+        box-shadow:0 0 0 13px rgba(196,181,253,.035),0 0 30px rgba(124,58,237,.15);
+    }
+    .hero-orbit:before, .hero-orbit:after {
+        content:"";
+        position:absolute;
+        width:10px;
+        height:10px;
+        border-radius:50%;
+        background:#C4B5FD;
+        box-shadow:0 0 15px #A78BFA;
+    }
+    .hero-orbit:before { top:22px; right:28px; }
+    .hero-orbit:after { bottom:28px; left:18px; background:#14B8A6; box-shadow:0 0 15px #14B8A6; }
+    @keyframes heroPulse { 0%,100%{transform:scale(.94);opacity:.65} 50%{transform:scale(1.07);opacity:1} }
+    @keyframes heroRotate { from{transform:rotate(0deg)} to{transform:rotate(360deg)} }
+    .hero-orbit { animation:heroRotate 28s linear infinite; }
+    .hero-art img {
+        position:relative;
+        z-index:2;
+        width:132px;
+        height:132px;
+        object-fit:contain;
+        border-radius:50%;
+        border:1px solid rgba(221,214,254,.35);
+        padding:8px;
+        background:rgba(11,11,34,.55);
+        box-shadow:0 12px 35px rgba(0,0,0,.24);
+    }
     .home-section {
-        color:#42D9FF !important;
-        font-size:21px;
-        font-weight:800;
+        color:#4F46E5 !important;
+        font-size:20px;
+        font-weight:850;
         margin:8px 0 13px;
-        text-shadow:0 0 10px rgba(0,190,255,.18);
+        letter-spacing:-.25px;
     }
     .quick-card {
-    background:rgba(5,20,55,.90)!important;
-
-    border:1px solid #00BFFF!important;
-
-    color:white!important;
-
-    border-radius:18px;
-
-    box-shadow:
-    0 0 15px rgba(0,191,255,.25);
+        background:#FFFFFF !important;
+        border:1px solid #ECEAF8 !important;
+        color:#0F0F2D !important;
+        border-radius:16px;
+        box-shadow:0 7px 22px rgba(35,29,91,.055);
+        transition:transform .22s ease,box-shadow .22s ease;
     }
-
-    .quick-card:hover {
-        transform:translateY(-3px);
-        box-shadow:0 8px 20px rgba(90,100,180,.15);
-    }
-
-    .quick-icon {
-        font-size:30px;
-        margin-bottom:8px;
-    }
-
-    .quick-title {
-        color:#B9EFFF !important;
-        font-weight:800;
-        font-size:15px;
-    }
-
-
-    .quick-sub {
-        color:#B6CAE5 !important;
-        font-size:12px;
-    }
-
-
+    .quick-card:hover { transform:translateY(-3px); box-shadow:0 12px 28px rgba(79,70,229,.11); }
+    .quick-icon { font-size:30px; margin-bottom:8px; }
+    .quick-title { color:#0F0F2D !important; font-weight:800; font-size:15px; }
+    .quick-sub { color:#77758F !important; font-size:12px; }
     .focus-item {
-        background:linear-gradient(110deg,#081a37,#10284b) !important;
+        background:linear-gradient(110deg,#F0EEFF,#F8F7FF) !important;
+        border:1px solid #E3DFFF !important;
         border-radius:12px;
         padding:10px 13px;
         margin:8px 0;
-        color:#EAF5FF !important;
-        border:1px solid rgba(35,170,255,.55) !important;
+        color:#29234F !important;
     }
-
-   .remember-card {
-    background:
-        linear-gradient(
-        135deg,
-        #071B3A,
-        #101D4A
-        ) !important;
-
-    border:1px solid #00BFFF!important;
+    .remember-card {
+        background:linear-gradient(135deg,#FFFFFF,#F4F1FF) !important;
+        border:1px solid #E4DFFF !important;
+        border-radius:16px;
     }
-
-    .remember-card h3 {
-        color:#8DEBFF !important;
-        font-size:18px;
+    .remember-card h3 { color:#4F46E5 !important; font-size:18px; }
+    .remember-card p { color:#29234F !important; font-size:17px; font-weight:700; }
+    .quick-card *, .quick-title, .quick-sub { color:inherit; }
+    .focus-item * { color:#29234F !important; }
+    .remember-card * { color:#29234F !important; }
+    @media (max-width: 850px) {
+        .home-hero { padding:26px 23px; }
+        .hero-art { opacity:.22; right:-20px; }
+        .hero-copy { max-width:100%; }
     }
-
-    .remember-card p {
-        color:#E2F1FF !important;
-        font-size:17px;
-        font-weight:700;
+    @media (max-width: 520px) {
+        .home-hero { min-height:240px; padding:22px 18px; }
+        .hero-art { right:-55px; transform:translateY(-50%) scale(.82); }
+        .home-hero h1 { max-width:270px; }
     }
-    /* OVERVIEW DASHBOARD: dark premium theme + readable text */
-    .home-hero, .home-hero * { color-scheme: dark; }
-    .home-hero .hero-label { color:#00D9FF !important; background:rgba(0,190,255,.13) !important; }
-    .home-section { color:#42D9FF !important; }
-    .home-section span, .home-section div { color:#42D9FF !important; }
-    .focus-item, .focus-item * { color:#EAF5FF !important; }
-    .quick-card, .quick-card * { color:#EAF5FF !important; }
-    .quick-title { color:#B9EFFF !important; }
-    .quick-sub { color:#B6CAE5 !important; }
-    .remember-card, .remember-card * { color:#EAF5FF !important; }
-    .remember-card h3 { color:#8DEBFF !important; }
-
-    /* =====================================
-   AB SCHOOL LOOP AI - TEXT VISIBILITY
-   ===================================== */
-
-/* HERO SECTION */
-.hero, .mind-banner {
-    background: rgba(3, 15, 48, 0.88) !important;
-    border: 1px solid #168DFF !important;
-    box-shadow: 0 0 22px rgba(0, 140, 255, 0.35) !important;
-}
-
-.hero h1, .mind-banner h1,
-.hero p, .mind-banner p,
-.hero span, .mind-banner span {
-    color: #FFFFFF !important;
-}
-
-/* ALL MAIN TEXT */
-[data-testid="stMain"] p,
-[data-testid="stMain"] label,
-[data-testid="stMain"] li,
-[data-testid="stMain"] span {
-    color: #EAF4FF;
-}
-
-/* SECTION HEADINGS */
-.section-title,
-.kicker,
-.stMarkdown h1,
-.stMarkdown h2,
-.stMarkdown h3 {
-    color: #FFFFFF !important;
-    text-shadow: 0 0 10px rgba(0, 160, 255, 0.4);
-}
-
-/* METRIC CARDS */
-[data-testid="stMetric"] {
-    background: rgba(3, 18, 52, 0.92) !important;
-    border: 1px solid #168DFF !important;
-}
-
-[data-testid="stMetricLabel"],
-[data-testid="stMetricValue"],
-[data-testid="stMetricDelta"] {
-    color: #FFFFFF !important;
-}
-
-/* PROGRESS AND FOCUS CARDS */
-.tip-card,
-.activity-card,
-.small-note {
-    background: rgba(4, 20, 55, 0.92) !important;
-    color: #FFFFFF !important;
-    border: 1px solid #168DFF !important;
-}
-
-.tip-card *,
-.activity-card *,
-.small-note * {
-    color: #FFFFFF !important;
-}
-
-/* CONTAINERS */
-[data-testid="stVerticalBlockBorderWrapper"] {
-    background: rgba(3, 15, 45, 0.88) !important;
-    border: 1px solid rgba(0, 170, 255, 0.7) !important;
-}
-
-/* INPUT TEXT */
-.stTextInput input,
-.stTextArea textarea {
-    color: #FFFFFF !important;
-}
     </style>
     """, unsafe_allow_html=True)
 
     # -------------------------------------------------
     # HERO BANNER
     # -------------------------------------------------
+    safe_display_name = html.escape(str(user.get("full_name", "Student")).strip().upper())
     st.markdown(f"""
-    <div class="home-hero">
-    <div class="hero-label">
-        🎓 WELCOME BACK, {user['full_name'].upper()}!
-    </div>
-    <h1>AB SCHOOL LOOP AI</h1>
-    <h2 style="
-        color:#3978ee;
-        font-size:25px;
-        font-weight:850;
-        margin:5px 0;">
-        Learn &nbsp; • &nbsp;
-        <span style="color:#08a9d9;">Grow</span>
-        &nbsp; • &nbsp;
-        <span style="color:#9250ed;">Thrive</span>
-    </h2>
-    <p>Your Smart Learning Partner for a Brighter Future ✨</p>
-    <p style="font-size:13px;">
-        STUDENT GROWTH · SMART LEARNING · MIND POWER
-    </p>
-    <div class="hero-art">
-        <img src="data:image/png;base64,{logo_base64}" style="width:280px; height:auto; border-radius:155px;">
-    </div>
-</div>
-""", unsafe_allow_html=True)
+    <section class="home-hero">
+        <div class="hero-copy">
+            <div class="hero-label">✦ YOUR PERSONAL LEARNING UNIVERSE</div>
+            <h1>Welcome back, {safe_display_name}</h1>
+            <div class="hero-motto">
+                <span class="learn">Learn</span> &nbsp;·&nbsp;
+                <span class="grow">Grow</span> &nbsp;·&nbsp;
+                <span class="thrive">Thrive</span>
+            </div>
+            <p class="hero-description">
+                One connected space to explore ideas, strengthen your mind,
+                understand your progress and build your next achievement.
+            </p>
+            <div class="hero-tags">
+                <span class="hero-tag">✧ SMART LEARNING</span>
+                <span class="hero-tag">◈ MIND POWER</span>
+                <span class="hero-tag">↗ PERSONAL GROWTH</span>
+            </div>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+            <div class="hero-orbit"></div>
+            {hero_logo_html}
+        </div>
+    </section>
+    """, unsafe_allow_html=True)
 
     # -------------------------------------------------
     # DASHBOARD METRICS
@@ -1753,10 +1558,10 @@ if page == T["overview"]:
 if page == T["learning"]:
     st.markdown("""
     <style>
-    .ld-hero{background:radial-gradient(circle at 85% 15%,rgba(34,211,238,.18),transparent 34%),linear-gradient(115deg,#e5f2ff,#e9e9ff 55%,#f1f8ff);border:1px solid #b8d9f5;border-radius:22px;padding:28px 30px;margin:4px 0 22px;box-shadow:0 10px 28px rgba(52,95,160,.12)}
-    .ld-hero h1{color:#17345c!important;font-size:clamp(26px,3vw,38px);font-weight:850;margin:8px 0}.ld-hero p{color:#345779!important;margin:4px 0}
-    .ld-panel{background:linear-gradient(135deg,#101e36,#172b49 55%,#123c55);border:1px solid #2879a5;border-radius:18px;padding:20px;margin:8px 0 16px;color:#edf7ff;box-shadow:0 8px 24px rgba(0,0,0,.18)}
-    .ld-panel h3{color:#e8f7ff!important}.ld-panel p{color:#b9d9ee!important}
+    .ld-hero{background:radial-gradient(circle at 88% 8%,rgba(124,58,237,.12),transparent 34%),linear-gradient(115deg,#FFFFFF,#F0EEFF 58%,#F8F7FF);border:1px solid #E3DFFF;border-radius:22px;padding:28px 30px;margin:4px 0 22px;box-shadow:0 10px 28px rgba(52,45,110,.08)}
+    .ld-hero h1{color:#0F0F2D!important;font-size:clamp(26px,3vw,38px);font-weight:850;margin:8px 0}.ld-hero p{color:#77758F!important;margin:4px 0}
+    .ld-panel{background:linear-gradient(135deg,#0B0B22,#24205B 58%,#4F46E5);border:1px solid #7C3AED;border-radius:18px;padding:20px;margin:8px 0 16px;color:#F8F7FF;box-shadow:0 8px 24px rgba(35,29,91,.14)}
+    .ld-panel h3{color:#FFFFFF!important}.ld-panel p{color:#E9E5FF!important}
     </style>""", unsafe_allow_html=True)
     st.markdown("""
     <div class="ld-hero"><div style="color:#087eaa;font-size:11px;letter-spacing:2.5px;font-weight:800">02 / LEARNING INTELLIGENCE</div>
@@ -1774,7 +1579,7 @@ if page == T["learning"]:
             "Class 11":["Physics","Chemistry","Mathematics","Biology","English","Gujarati"],
             "Class 12":["Physics","Chemistry","Mathematics","Biology","English","Gujarati"],
         }
-        summaries, raw_marks = summarize_student_marks(DB_PATH, user["id"])
+        summaries, raw_marks = summarize_student_marks(SUPABASE, user["id"])
         by_subject = {item["subject"]: item for item in summaries}
         if student_class in ("Class 11", "Class 12"):
             st.markdown("### 🚀 Science Stream View")
@@ -2108,8 +1913,7 @@ elif page == T["coach"]:
     render_ai_advanced_coach(
         st,
         user,
-        DB_PATH,
-        get_supabase_client()
+        SUPABASE
     )
 
 
@@ -2212,23 +2016,14 @@ elif is_teacher and page == T["teacher_dash"]:
         unsafe_allow_html=True
     )
 
-    with db() as conn:
-
-        students = [
-            dict(r) for r in conn.execute("""
-            SELECT id,full_name,username,grade,goal,created_at
-            FROM users
-            WHERE role='Student'
-            ORDER BY full_name
-            """).fetchall()
-        ]
+    students = get_users("Student")
 
     all_results = get_user_results()
 
     st.markdown("### 🏫 School Examination Marks · Read-only")
-    render_school_marks(st, user, DB_PATH)
-    render_health_teacher_report(st, students)
-    render_learning_activity_report(st, DB_PATH, students)
+    render_school_marks(st, user, SUPABASE)
+    render_health_teacher_report(st, students, SUPABASE)
+    render_learning_activity_report(st, SUPABASE, students)
 
     a, b, c = st.columns(3)
 
@@ -2405,7 +2200,7 @@ elif page == T["transparent"]:
     st.markdown("### What the Prototype Does")
 
     st.write("""
-    - Stores local demo accounts in SQLite.
+    - Stores accounts and learning records securely in Supabase Cloud.
     - Uses a built-in question bank.
     - Checks quiz answers automatically.
     - Displays progress charts.
@@ -2455,7 +2250,7 @@ elif page == T["showcase"]:
     st.markdown("### Technology Stack")
 
     st.write(
-        "Python · Streamlit · SQLite · Pandas · "
+        "Python · Streamlit · Supabase · Pandas · "
         "Plotly · ReportLab"
     )
 
@@ -2676,13 +2471,13 @@ elif page == T["judge"]:
         ),
         (
             "How is student progress shown?",
-            "Quiz attempts are stored locally and "
+            "Quiz attempts are saved in Supabase Cloud and "
             "displayed through score trends."
         ),
         (
             "How is student information handled?",
-            "The demo stores information in a local "
-            "SQLite database."
+            "The platform stores information in Supabase Cloud "
+            "using server-side access controls."
         ),
         (
             "What can be improved next?",
