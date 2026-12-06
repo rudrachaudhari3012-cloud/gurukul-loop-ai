@@ -2323,7 +2323,7 @@ else:
 # TEACHER DASHBOARD
 # =====================================================
 
-elif is_teacher and page == T["teacher_dash"]:
+if is_teacher and page == T["teacher_dash"]:
 
     st.markdown(
         '<div class="kicker">06 / TEACHER CONTROL ROOM</div>'
