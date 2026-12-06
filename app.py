@@ -2010,7 +2010,7 @@ elif page == T["analytics"]:
 # STUDENT: VIEW OWN
 # -------------------------------------------------
   
-if page == T["progress analytics"]:
+if page == T["performance analytics"]:
 
     st.divider()
     st.subheader("📈 Progress Analytics")
