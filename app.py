@@ -2004,76 +2004,319 @@ elif page == T["analytics"]:
             "Complete your first quiz to unlock analytics."
         )
 
-    # -------------------------------------------------
-    # STUDENT PROGRESS ANALYTICS (saved in Supabase)
-    # -------------------------------------------------
-    st.divider()
-    st.subheader("📈 Progress Analytics")
-    st.caption("Attendance, homework and discipline are student-entered progress indicators; verify them with school records where appropriate.")
+  
+# -------------------------------------------------
+# STUDENT PROGRESS ANALYTICS (SUPABASE)
+# EDITOR: ADD / UPDATE
+# TEACHER: VIEW ALL
+# STUDENT: VIEW OWN
+# -------------------------------------------------
 
-    progress_row = {}
+st.divider()
+st.subheader("📈 Progress Analytics")
+
+role = str(user.get("role", "")).strip().lower()
+current_user_id = int(user["id"])
+
+# Fetch students
+try:
+    users_response = (
+        SUPABASE.table("users")
+        .select("id, full_name, username, role")
+        .execute()
+    )
+    all_users = users_response.data or []
+    students = [
+        u for u in all_users
+        if str(u.get("role", "")).strip().lower() == "student"
+    ]
+except Exception as exc:
+    st.error(f"Could not load students: {exc}")
+    students = []
+
+# -------------------------------------------------
+# EDITOR: ADD / UPDATE PROGRESS
+# -------------------------------------------------
+if role == "editor":
+
+    st.info("Only Editor can add or update student progress.")
+
+    if not students:
+        st.warning("No students found.")
+    else:
+        student_options = {
+            f"{s.get('full_name') or s.get('username')} (ID: {s['id']})": s
+            for s in students
+        }
+
+        selected_name = st.selectbox(
+            "Select Student",
+            list(student_options.keys()),
+            key="editor_progress_student"
+        )
+
+        selected_student = student_options[selected_name]
+        selected_student_id = int(selected_student["id"])
+
+        # Load selected student's saved progress
+        saved_progress = {}
+
+        try:
+            response = (
+                SUPABASE.table("progress_analytics")
+                .select("*")
+                .eq("student_id", selected_student_id)
+                .limit(1)
+                .execute()
+            )
+
+            if response.data:
+                saved_progress = response.data[0]
+
+        except Exception as exc:
+            st.error(f"Could not load saved progress: {exc}")
+
+        if saved_progress:
+            st.caption("Existing progress loaded. Update values and save.")
+        else:
+            st.caption("No progress entered yet. Add the student's scores below.")
+
+        with st.form("editor_progress_form"):
+
+            p1, p2 = st.columns(2)
+
+            with p1:
+                quiz_score = st.number_input(
+                    "Average Quiz Score (%)",
+                    min_value=0,
+                    max_value=100,
+                    value=int(saved_progress.get("quiz_score") or 0),
+                    step=1
+                )
+
+                attendance = st.number_input(
+                    "Attendance (%)",
+                    min_value=0,
+                    max_value=100,
+                    value=int(saved_progress.get("attendance") or 0),
+                    step=1
+                )
+
+            with p2:
+                homework = st.number_input(
+                    "Homework Completion (%)",
+                    min_value=0,
+                    max_value=100,
+                    value=int(saved_progress.get("homework") or 0),
+                    step=1
+                )
+
+                discipline = st.number_input(
+                    "Discipline Score (%)",
+                    min_value=0,
+                    max_value=100,
+                    value=int(saved_progress.get("discipline") or 0),
+                    step=1
+                )
+
+            overall_progress = round(
+                (quiz_score + attendance + homework + discipline) / 4,
+                2
+            )
+
+            st.metric(
+                "🚀 Overall Progress",
+                f"{overall_progress:.1f}%"
+            )
+
+            save_progress = st.form_submit_button(
+                "💾 Save Progress Analytics",
+                type="primary"
+            )
+
+            if save_progress:
+                try:
+                    from datetime import datetime, timezone
+
+                    payload = {
+                        "student_id": selected_student_id,
+                        "quiz_score": int(quiz_score),
+                        "attendance": int(attendance),
+                        "homework": int(homework),
+                        "discipline": int(discipline),
+                        "overall_progress": overall_progress,
+                        "updated_at": datetime.now(timezone.utc).isoformat()
+                    }
+
+                    SUPABASE.table("progress_analytics").upsert(
+                        payload,
+                        on_conflict="student_id"
+                    ).execute()
+
+                    st.success("Student Progress Analytics saved successfully!")
+                    st.rerun()
+
+                except Exception as exc:
+                    st.error(f"Could not save Progress Analytics: {exc}")
+
+
+# -------------------------------------------------
+# TEACHER: VIEW ALL STUDENTS
+# -------------------------------------------------
+elif role == "teacher":
+
+    st.info("Teacher can view all students' progress. Editing is disabled.")
+
     try:
-        progress_response = (
+        response = (
             SUPABASE.table("progress_analytics")
-            .select("quiz_score,attendance,homework,discipline,overall_progress")
-            .eq("student_id", int(user["id"]))
+            .select("*")
+            .order("updated_at", desc=True)
+            .execute()
+        )
+
+        records = response.data or []
+
+        if not records:
+            st.info("Editor has not added any student progress yet.")
+        else:
+            student_lookup = {
+                int(s["id"]): s for s in students
+            }
+
+            display_rows = []
+
+            for record in records:
+                student = student_lookup.get(
+                    int(record["student_id"]), {}
+                )
+
+                display_rows.append({
+                    "Student": (
+                        student.get("full_name")
+                        or student.get("username")
+                        or f"ID {record['student_id']}"
+                    ),
+                    "Quiz": record.get("quiz_score"),
+                    "Attendance": record.get("attendance"),
+                    "Homework": record.get("homework"),
+                    "Discipline": record.get("discipline"),
+                    "Overall Progress": record.get("overall_progress"),
+                    "Last Updated": record.get("updated_at")
+                })
+
+            progress_df = pd.DataFrame(display_rows)
+
+            st.dataframe(
+                progress_df,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.subheader("📊 Student Progress Overview")
+
+            chart_df = progress_df[
+                ["Student", "Overall Progress"]
+            ].copy()
+
+            chart_df["Overall Progress"] = pd.to_numeric(
+                chart_df["Overall Progress"],
+                errors="coerce"
+            )
+
+            st.bar_chart(
+                chart_df.set_index("Student")
+            )
+
+    except Exception as exc:
+        st.error(f"Could not load student progress: {exc}")
+
+
+# -------------------------------------------------
+# STUDENT: VIEW OWN PROGRESS ONLY
+# -------------------------------------------------
+elif role == "student":
+
+    st.caption("Your Progress Analytics")
+
+    try:
+        response = (
+            SUPABASE.table("progress_analytics")
+            .select("*")
+            .eq("student_id", current_user_id)
             .limit(1)
             .execute()
         )
-        if progress_response.data:
-            progress_row = progress_response.data[0]
+
+        records = response.data or []
+
+        if not records:
+            st.info("Your progress has not been added by the Editor yet.")
+        else:
+            record = records[0]
+
+            quiz = int(record.get("quiz_score") or 0)
+            attendance = int(record.get("attendance") or 0)
+            homework = int(record.get("homework") or 0)
+            discipline = int(record.get("discipline") or 0)
+
+            overall = float(record.get("overall_progress") or 0)
+
+            st.metric(
+                "🚀 Overall Progress",
+                f"{overall:.1f}%"
+            )
+
+            st.progress(
+                max(0, min(100, int(overall)))
+            )
+
+            m1, m2, m3, m4 = st.columns(4)
+
+            m1.metric("Quiz", f"{quiz}%")
+            m2.metric("Attendance", f"{attendance}%")
+            m3.metric("Homework", f"{homework}%")
+            m4.metric("Discipline", f"{discipline}%")
+
+            chart_df = pd.DataFrame({
+                "Category": [
+                    "Quiz",
+                    "Attendance",
+                    "Homework",
+                    "Discipline"
+                ],
+                "Score": [
+                    quiz,
+                    attendance,
+                    homework,
+                    discipline
+                ]
+            })
+
+            st.subheader("📊 Your Student Analytics")
+            st.bar_chart(
+                chart_df.set_index("Category")
+            )
+
+            if overall >= 85:
+                st.success("Excellent Progress!")
+            elif overall >= 70:
+                st.info("Good Progress!")
+            else:
+                st.warning("Keep practising regularly.")
+
+            st.write("**🎯 Next Target:** 90%+ Overall Performance")
+
+            st.caption(
+                f"Last Updated: {record.get('updated_at', 'N/A')}"
+            )
+
     except Exception as exc:
-        st.warning(f"Saved progress could not be loaded: {exc}")
+        st.error(f"Could not load your progress: {exc}")
 
-    # Use the real quiz average when quiz results exist; otherwise retain the saved/default value.
-    default_quiz = int(round(float(df["Score (%)"].mean()))) if results else int(progress_row.get("quiz_score", 78))
-    p1, p2 = st.columns(2)
-    with p1:
-        progress_quiz = st.slider("Average Quiz Score", 0, 100, max(0, min(100, default_quiz)), key="pa_quiz_score")
-        progress_attendance = st.slider("Attendance", 0, 100, int(progress_row.get("attendance", 92)), key="pa_attendance")
-    with p2:
-        progress_homework = st.slider("Homework Completion", 0, 100, int(progress_row.get("homework", 85)), key="pa_homework")
-        progress_discipline = st.slider("Discipline Score", 0, 100, int(progress_row.get("discipline", 90)), key="pa_discipline")
 
-    overall_progress = round((progress_quiz + progress_attendance + progress_homework + progress_discipline) / 4, 2)
-    st.metric("🚀 Overall Progress", f"{overall_progress:.1f}%")
-    st.progress(int(overall_progress))
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Quiz", f"{progress_quiz}%")
-    m2.metric("Attendance", f"{progress_attendance}%")
-    m3.metric("Homework", f"{progress_homework}%")
-    m4.metric("Discipline", f"{progress_discipline}%")
-
-    progress_chart = pd.DataFrame({
-        "Category": ["Quiz", "Attendance", "Homework", "Discipline"],
-        "Score": [progress_quiz, progress_attendance, progress_homework, progress_discipline],
-    })
-    st.subheader("📊 Student Analytics")
-    st.bar_chart(progress_chart.set_index("Category"))
-
-    if overall_progress >= 85:
-        st.success("Excellent Progress")
-    elif overall_progress >= 70:
-        st.info("Good Progress")
-    else:
-        st.warning("Keep practising regularly; small steps can help.")
-    st.write("**🎯 Next Target:** 90%+ Overall Performance")
-
-    if st.button("💾 Save Progress Analytics", type="primary", key="save_progress_analytics"):
-        try:
-            from datetime import timezone
-            SUPABASE.table("progress_analytics").upsert({
-                "student_id": int(user["id"]),
-                "quiz_score": progress_quiz,
-                "attendance": progress_attendance,
-                "homework": progress_homework,
-                "discipline": progress_discipline,
-                "overall_progress": overall_progress,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }, on_conflict="student_id").execute()
-            st.success("Progress Analytics saved to Supabase.")
-        except Exception as exc:
-            st.error(f"Could not save Progress Analytics: {exc}")
+else:
+    st.warning("You do not have permission to access Progress Analytics.")
 
 
 # =====================================================
