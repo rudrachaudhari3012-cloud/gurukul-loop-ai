@@ -28,6 +28,7 @@ from datetime import date, datetime
 from mind_power import render_mind_power
 from ai_advanced_coach import render_ai_advanced_coach, log_page_visit, log_learning_event, render_learning_activity_report
 from ai_concept_mapper import render_concept_mapper
+from ai_intelligence import render_ai_intelligence
 from school_marks import render_school_marks, get_student_marks, summarize_student_marks
 try:
     from reportlab.lib.pagesizes import A4
@@ -907,6 +908,7 @@ with st.sidebar:
     # The five presentation-only sections are intentionally hidden.
     nav_items = [
         (T["overview"], "⌂"), (T["learning"], "✧"),
+        ("AI Intelligence Studio", "✦"),
         (T["concept_mapper"], "⌘"), (T["quiz"], "✓"),
         (T["mind"], "◈"), (T["coach"], "✦"),
         (T["analytics"], "▥"), (T["health"], "♡"),
@@ -927,7 +929,7 @@ with st.sidebar:
     page = st.session_state["main_navigation"]
 
     # Track which learning sections each signed-in user opens.
-    log_page_visit(user.get("id"), page, SUPABASE)
+    log_page_visit(user.get("id"), page, "ab_school_loop_ai.db")
 
     st.divider()
 
@@ -982,6 +984,12 @@ def style_chart(fig):
     )
     return fig
 # =====================================================
+# AI INTELLIGENCE STUDIO
+# =====================================================
+if page == "AI Intelligence Studio":
+    render_ai_intelligence(user, SUPABASE)
+
+# =====================================================
 # AI CONCEPT MAPPER
 # =====================================================
 if page == T["concept_mapper"]:
@@ -1017,7 +1025,7 @@ if page == T["concept_mapper"]:
             profile["mind_power_practice"] = []
         return profile
     def _log_concept_activity(event_type, subject, chapter, detail):
-        log_learning_event(user.get("id"), event_type, subject, chapter, detail, SUPABASE)
+        log_learning_event(user.get("id"), event_type, subject, chapter, detail, "ab_school_loop_ai.db")
     render_concept_mapper(st, user, _concept_chapters, _concept_topics, _concept_profile, default_language=st.session_state.get("language", "English"), event_logger=_log_concept_activity, supabase_client=SUPABASE)
 
 # =====================================================
@@ -1916,6 +1924,7 @@ elif page == T["coach"]:
     render_ai_advanced_coach(
         st,
         user,
+        "ab_school_loop_ai.db",
         SUPABASE
     )
 
