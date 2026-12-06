@@ -254,6 +254,7 @@ TEXT = {
         "role": "Account type",
         "student": "Student",
         "teacher": "Teacher",
+        "editor": "Editor",
         "class": "Class / Grade",
         "enter": "Enter dashboard",
         "cancel": "Cancel / Clear",
@@ -294,6 +295,7 @@ TEXT = {
         "role": "એકાઉન્ટનો પ્રકાર",
         "student": "વિદ્યાર્થી",
         "teacher": "શિક્ષક",
+        "editor": "એડિટર",
         "class": "ધોરણ",
         "enter": "ડેશબોર્ડ ખોલો",
         "cancel": "રદ કરો / સાફ કરો",
@@ -328,7 +330,7 @@ TEXT["हिन्दी"] = {
     "tagline":"स्मार्ट लर्निंग · स्वस्थ जीवन · उज्ज्वल भविष्य",
     "intro":"विद्यार्थियों के विकास और पढ़ाई में सहायता करने वाला प्लेटफ़ॉर्म।",
     "login":"लॉगिन", "register":"खाता बनाएँ", "username":"यूज़रनेम", "password":"पासवर्ड",
-    "name":"विद्यार्थी / शिक्षक का नाम", "role":"खाते का प्रकार", "student":"विद्यार्थी",
+    "name":"विद्यार्थी / शिक्षक का नाम", "editor": "एडिटर", "role":"खाते का प्रकार", "student":"विद्यार्थी",
     "teacher":"शिक्षक", "class":"कक्षा", "enter":"डैशबोर्ड खोलें", "cancel":"रद्द करें / साफ़ करें",
     "logout":"लॉग आउट", "overview":"डैशबोर्ड", "mind":"माइंड पावर", "learning":"लर्निंग डैशबोर्ड",
     "quiz":"AI क्विज़ जनरेटर", "coach":"एडवांस्ड AI कोच", "analytics":"प्रदर्शन विश्लेषण",
@@ -782,7 +784,7 @@ if st.session_state.user is None:
 
             role_label = st.selectbox(
                 T["role"],
-                [T["student"], T["teacher"], "Editor"]
+                [T["student"], T["teacher"], T["Editor"]]
             )
             editor_code = ""
             if role_label == "Editor":
