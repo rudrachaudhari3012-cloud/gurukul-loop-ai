@@ -784,7 +784,7 @@ if st.session_state.user is None:
 
             role_label = st.selectbox(
                 T["role"],
-                [T["student"], T["teacher"], T["Editor"]]
+                [T["student"], T["teacher"], "Editor"]
             )
             editor_code = ""
             if role_label == "Editor":
@@ -2042,7 +2042,7 @@ if page == T["analytics"]:
 # -------------------------------------------------
 # EDITOR: ADD / UPDATE PROGRESS
 # -------------------------------------------------
-if role == "editor_dash":
+if role == "editor":
     
     role = str(user.get("role", "")).strip().lower()
     current_user_id = int(user["id"])
