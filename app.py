@@ -2040,7 +2040,7 @@ if page == T["analytics"]:
 # -------------------------------------------------
 # EDITOR: ADD / UPDATE PROGRESS
 # -------------------------------------------------
-if role == "analytics":
+if role == "editor_dash":
     
     role = str(user.get("role", "")).strip().lower()
     current_user_id = int(user["id"])
