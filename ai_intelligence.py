@@ -35,15 +35,37 @@ def _client() -> genai.Client:
 
 
 def _generate(prompt: str, temperature: float = 0.35) -> str:
-    response = _client().models.generate_content(
-        model=MODEL_NAME,
-        contents=prompt,
-        config={"temperature": temperature, "max_output_tokens": 7000},
-    )
-    text = getattr(response, "text", None)
-    if not text or not str(text).strip():
-        raise RuntimeError("Gemini returned an empty response. Please try again.")
-    return str(text).strip()
+    """
+    Generate one synchronous response with a request-scoped Gemini client.
+
+    Keep a strong reference to the client until the request and response
+    extraction have both completed, then close its HTTP resources.
+    """
+    client = _client()
+    try:
+        response = client.models.generate_content(
+            model=MODEL_NAME,
+            contents=prompt,
+            config={
+                "temperature": temperature,
+                "max_output_tokens": 7000,
+            },
+        )
+        response_text = getattr(response, "text", None)
+        if not response_text or not str(response_text).strip():
+            raise RuntimeError(
+                "Gemini returned an empty response. Please try again."
+            )
+        return str(response_text).strip()
+    finally:
+        # Close only after the synchronous request has finished.
+        close_method = getattr(client, "close", None)
+        if callable(close_method):
+            try:
+                close_method()
+            except Exception:
+                # A cleanup failure should not hide the original API result/error.
+                pass
 
 
 def _json_from_text(raw: str) -> dict:
@@ -408,3 +430,4 @@ def render_ai_intelligence(student: dict, supabase_client):
         _render_planner(student, supabase_client, quiz_rows)
     with tabs[5]:
         _render_doubt_solver(student, supabase_client)
+    
