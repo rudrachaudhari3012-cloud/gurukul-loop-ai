@@ -200,6 +200,32 @@ def _load_notebook_from_cloud(supabase_client, student_id, notebook_key):
         return None
 
 
+def _save_concept_map_to_cloud(supabase_client, student_id, map_key, data):
+    if supabase_client is None:
+        return False
+    try:
+        supabase_client.table("generated_concept_maps").upsert({
+            "student_id": str(student_id), "map_key": str(map_key),
+            "payload": data, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        }, on_conflict="student_id,map_key").execute()
+        return True
+    except Exception as exc:
+        st.warning(f"Concept map cloud save unavailable: {type(exc).__name__}")
+        return False
+
+def _load_concept_map_from_cloud(supabase_client, student_id, map_key):
+    if supabase_client is None:
+        return None
+    try:
+        result = (supabase_client.table("generated_concept_maps").select("payload")
+                  .eq("student_id", str(student_id)).eq("map_key", str(map_key))
+                  .limit(1).execute())
+        rows = result.data or []
+        return rows[0].get("payload") if rows else None
+    except Exception:
+        return None
+
+
 def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, default_language="English", event_logger=None, supabase_client=None):
     st.markdown("## 🧠 AI Concept Mapper")
     st.caption("Class → Subject → Chapter → Language → Personalized Concept Map + Notebook")
@@ -280,17 +306,26 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
             with st.spinner("તમારા concepts map થઈ રહ્યા છે..."):
                 st.session_state["cm_map_result"] = make_concept_map(grade, subject, chapter, lang, topics, profile)
                 st.session_state["cm_map_key"] = f"{user.get('id')}|{grade}|{board}|{subject}|{chapter}|{lang}"
+                map_saved = _save_concept_map_to_cloud(supabase_client, user.get("id"), st.session_state["cm_map_key"], st.session_state["cm_map_result"])
+                if map_saved:
+                    st.success("Concept map saved to your private cloud account.")
                 if event_logger:
                     event_logger("concept_map_generated", subject, chapter, f"Language: {lang}; nodes: {len(st.session_state['cm_map_result'].get('nodes', []))}")
         except Exception as exc:
             st.error(f"Concept map error: {exc}")
-    data = st.session_state.get("cm_map_result")
     key = f"{user.get('id')}|{grade}|{board}|{subject}|{chapter}|{lang}"
+    if st.session_state.get("cm_map_loaded_key") != key:
+        saved_map = _load_concept_map_from_cloud(supabase_client, user.get("id"), key)
+        if saved_map:
+            st.session_state["cm_map_result"] = saved_map
+            st.session_state["cm_map_key"] = key
+        st.session_state["cm_map_loaded_key"] = key
+    data = st.session_state.get("cm_map_result")
     if data and st.session_state.get("cm_map_key") == key:
         st.subheader(data.get("chapter_title", chapter))
         st.info(data.get("overview", ""))
         # Graphviz is native to Streamlit and creates an actual connected visual map.
-        graph = ["digraph ConceptMap {", 'graph [bgcolor="transparent", rankdir=TB, nodesep="0.45", ranksep="0.65"];', 'node [shape=box, style="rounded,filled", fillcolor="#10233B", color="#36D9C5", fontcolor="white", fontname="Arial", margin="0.18,0.12"];', 'edge [color="#168DFF", fontcolor="#9B7BFF", fontname="Arial"];']
+        graph = ["digraph ConceptMap {", 'graph [bgcolor="transparent", rankdir=TB, nodesep="0.45", ranksep="0.65"];', 'node [shape=box, style="rounded,filled", fillcolor="#FFFFFF", color="#4F46E5", fontcolor="#0F0F2D", fontname="Arial", margin="0.18,0.12"];', 'edge [color="#7C3AED", fontcolor="#7C3AED", fontname="Arial"];']
         node_ids = set()
         for index, node in enumerate(data.get("nodes", []), 1):
             raw_id = str(node.get("id", f"node_{index}"))
@@ -339,7 +374,7 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
             st.error(f"Notebook error: {exc}")
     book = st.session_state.get("cm_notebook_result")
     if book and st.session_state.get("cm_notebook_key") == key:
-        st.markdown("<div style='padding:22px;border-radius:18px;background:linear-gradient(120deg,#101d3b,#183b62);border:1px solid #398bff;color:#f5f8ff'><div style='font-size:12px;letter-spacing:2px;color:#73e6d5'>AB SCHOOL LOOP AI · DIGITAL STUDY EDITION</div><h2 style='margin:8px 0;color:#fff'>📘 {}</h2><div style='color:#d5e7ff'>AI-generated study notes · Topic-wise detailed learning notes · {} topics</div></div>".format(book.get("title", chapter), len(book.get("sections", []))), unsafe_allow_html=True)
+        st.markdown("<div style='padding:22px;border-radius:18px;background:radial-gradient(circle at 88% 8%,rgba(196,181,253,.24),transparent 34%),linear-gradient(120deg,#0B0B22,#24205B 62%,#4F46E5);border:1px solid #7C3AED;color:#f5f8ff'><div style='font-size:12px;letter-spacing:2px;color:#C4B5FD'>AB SCHOOL LOOP AI · DIGITAL STUDY EDITION</div><h2 style='margin:8px 0;color:#fff'>📘 {}</h2><div style='color:#d5e7ff'>AI-generated study notes · Topic-wise detailed learning notes · {} topics</div></div>".format(book.get("title", chapter), len(book.get("sections", []))), unsafe_allow_html=True)
         st.caption(book.get("intro", ""))
         st.progress(1.0, text=f"Notebook ready · {len(book.get('sections', []))} topic sections")
         for i, sec in enumerate(book.get("sections", []), 1):
