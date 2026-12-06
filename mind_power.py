@@ -3,7 +3,6 @@
 # Then: streamlit run mind_power.py
 
 import streamlit as st
-import sqlite3
 import hashlib
 import secrets
 import random
@@ -16,71 +15,42 @@ import numpy as np
 
 
 
-DB_FILE = "mind_power.db"
 GAMES = ["WORD MEMORY GAME", "COLOUR STRATEGY GAME", "3D BRAIN ROTATOR", "DETECTIVE MIND", "MATH NINJA"]
 _SUPABASE = None
 _ACTIVE_USER = None
-
-def _local_db():
-    con = sqlite3.connect(DB_FILE, check_same_thread=False)
-    con.row_factory = sqlite3.Row
-    return con
-
-def _init_local_db():
-    with _local_db() as con:
-        con.execute("""CREATE TABLE IF NOT EXISTS results (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, student_id TEXT, username TEXT NOT NULL,
-            full_name TEXT, game TEXT NOT NULL, score INTEGER NOT NULL, correct INTEGER NOT NULL,
-            total INTEGER NOT NULL, accuracy REAL NOT NULL, level_reached INTEGER NOT NULL,
-            details TEXT, played_at TEXT NOT NULL)""")
-        cols = {r["name"] for r in con.execute("PRAGMA table_info(results)").fetchall()}
-        for name in ("student_id", "full_name"):
-            if name not in cols:
-                con.execute(f"ALTER TABLE results ADD COLUMN {name} TEXT")
-_init_local_db()
 
 def _current_username():
     return str((_ACTIVE_USER or {}).get("username", "")).strip().lower()
 
 def save_result(game, score, correct, total, level, details=None):
+    if _SUPABASE is None:
+        raise RuntimeError("Supabase is not connected. Mind Power results cannot be saved locally.")
     accuracy = round((correct / total) * 100, 1) if total else 0.0
     user = _ACTIVE_USER or {}
-    played_at = datetime.now().isoformat(timespec="seconds")
     payload = {
-        "student_id": str(user.get("id", "")), "username": _current_username(),
-        "full_name": str(user.get("full_name", "")), "game": game,
-        "score": int(score), "correct": int(correct), "total": int(total),
-        "accuracy": accuracy, "level_reached": int(level),
-        "details": json.dumps(details or {}, ensure_ascii=False), "played_at": played_at
+        "student_id": str(user.get("id", "")),
+        "username": _current_username(),
+        "full_name": str(user.get("full_name", "")),
+        "game": str(game), "score": int(score), "correct": int(correct),
+        "total": int(total), "accuracy": accuracy,
+        "level_reached": int(level), "details": details or {},
+        "played_at": datetime.now().isoformat(timespec="seconds"),
     }
-    if _SUPABASE is not None:
-        try:
-            _SUPABASE.table("mind_power_results").insert(payload).execute()
-            return accuracy
-        except Exception as exc:
-            st.error(f"Cloud save failed; this result is saved locally only: {exc}")
-    with _local_db() as con:
-        con.execute("""INSERT INTO results
-            (student_id, username, full_name, game, score, correct, total, accuracy,
-             level_reached, details, played_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (payload["student_id"], payload["username"], payload["full_name"], payload["game"],
-             payload["score"], payload["correct"], payload["total"], payload["accuracy"],
-             payload["level_reached"], payload["details"], played_at))
+    try:
+        _SUPABASE.table("mind_power_results").insert(payload).execute()
+    except Exception as exc:
+        st.error("Mind Power result cloud save failed. Please retry; no local fallback is used.")
+        raise RuntimeError("Supabase could not save the Mind Power result.") from exc
     return accuracy
 
 def get_results(username):
-    username = str(username).strip().lower()
-    if _SUPABASE is not None:
-        try:
-            response = (_SUPABASE.table("mind_power_results").select("*")
-                        .eq("username", username).order("played_at", desc=True).execute())
-            return response.data or []
-        except Exception as exc:
-            st.warning(f"Cloud report unavailable; showing local records: {exc}")
-    with _local_db() as con:
-        rows = con.execute("SELECT * FROM results WHERE username=? ORDER BY played_at DESC",
-                           (username,)).fetchall()
-    return [dict(r) for r in rows]
+    if _SUPABASE is None:
+        raise RuntimeError("Supabase is not connected. Mind Power reports require cloud storage.")
+    response = (_SUPABASE.table("mind_power_results").select("*")
+                .eq("username", str(username).strip().lower())
+                .order("played_at", desc=True).limit(2000).execute())
+    return response.data or []
+
 # ------------------------- PAGE STYLE -------------------------
 
 # Visual styling uses native Streamlit components only (no HTML/CSS/JavaScript).
@@ -697,6 +667,9 @@ def report_page(user):
 def render_mind_power(user, supabase_client=None):
     global _SUPABASE, _ACTIVE_USER
     _SUPABASE, _ACTIVE_USER = supabase_client, dict(user)
+    if _SUPABASE is None:
+        st.error("Supabase connection is required for Mind Power. Results are not stored locally.")
+        return
     if "mind_power_view" not in st.session_state:
         st.session_state["mind_power_view"] = "dashboard"
     st.markdown("# 🧠 MIND POWER GAMING")
