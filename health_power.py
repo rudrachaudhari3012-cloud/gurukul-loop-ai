@@ -5,7 +5,6 @@
 # ============================================================
 from pathlib import Path
 from datetime import date, datetime, timedelta
-import sqlite3
 import io
 import csv
 import math
@@ -15,7 +14,7 @@ import wave
 import streamlit as st
 import pandas as pd
 
-DB_PATH = Path(__file__).with_name("health_power_ai.db")
+_SUPABASE = None
 ASSETS_DIR = Path(__file__).with_name("assets")
 
 
@@ -60,68 +59,45 @@ def _ensure_builtin_audio():
             wav.writeframes(frames)
 
 
-def _connect():
-    con = sqlite3.connect(DB_PATH, timeout=15)
-    con.row_factory = sqlite3.Row
-    return con
+def _insert(table, payload):
+    if _SUPABASE is None:
+        raise RuntimeError("Supabase connection is required. Health Power does not use local SQLite.")
+    try:
+        return _SUPABASE.table(table).insert(payload).execute().data or []
+    except Exception as exc:
+        st.error(f"Could not save {table} in Supabase. Please retry.")
+        raise RuntimeError(f"Supabase save failed for {table}.") from exc
 
-
-
-def _init_db():
-    # CREATE IF NOT EXISTS preserves existing records/tables. Legacy habit_logs is untouched.
-    with _connect() as con:
-        con.execute("""CREATE TABLE IF NOT EXISTS activity_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, student_id TEXT NOT NULL,
-            log_date TEXT NOT NULL, activity TEXT NOT NULL, minutes INTEGER NOT NULL,
-            outdoor INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)""")
-        con.execute("""CREATE TABLE IF NOT EXISTS sleep_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, student_id TEXT NOT NULL,
-            log_date TEXT NOT NULL, sleep_time TEXT NOT NULL, wake_time TEXT NOT NULL,
-            duration REAL NOT NULL, created_at TEXT NOT NULL)""")
-        con.execute("""CREATE TABLE IF NOT EXISTS food_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, student_id TEXT NOT NULL,
-            log_date TEXT NOT NULL, food_name TEXT NOT NULL, meal_type TEXT NOT NULL,
-            created_at TEXT NOT NULL)""")
-        con.execute("""CREATE TABLE IF NOT EXISTS bmi_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, student_id TEXT NOT NULL,
-            log_date TEXT NOT NULL, age INTEGER NOT NULL, height_cm REAL NOT NULL,
-            weight_kg REAL NOT NULL, bmi REAL NOT NULL, created_at TEXT NOT NULL)""")
-        con.execute("""CREATE TABLE IF NOT EXISTS music_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, student_id TEXT NOT NULL,
-            log_date TEXT NOT NULL, sound_type TEXT NOT NULL, duration_minutes INTEGER NOT NULL,
-            created_at TEXT NOT NULL)""")
-        con.execute("""CREATE TABLE IF NOT EXISTS mind_skill_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, student_id TEXT NOT NULL,
-            log_date TEXT NOT NULL, logic_score INTEGER NOT NULL,
-            pattern_score INTEGER NOT NULL, memory_score INTEGER NOT NULL,
-            reasoning_score INTEGER NOT NULL, total_score INTEGER NOT NULL,
-            total_questions INTEGER NOT NULL, created_at TEXT NOT NULL)""")
-        con.commit()
-
-
-def _df(sql, params=()):
-    with _connect() as con:
-        return pd.read_sql_query(sql, con, params=params)
-
-
-
-def _save(sql, params):
-    with _connect() as con:
-        con.execute(sql, params)
-        con.commit()
-
+def _recent(sid, table, columns, days=7, order="log_date DESC"):
+    if _SUPABASE is None:
+        return pd.DataFrame(columns=[x.strip() for x in columns.split(",")])
+    start = (date.today() - timedelta(days=days-1)).isoformat()
+    query = (_SUPABASE.table(table).select("*")
+             .eq("student_id", str(sid)).gte("log_date", start)
+             .order("log_date", desc=True).limit(3000))
+    if "id DESC" in order:
+        query = query.order("id", desc=True)
+    rows = query.execute().data or []
+    frame = pd.DataFrame(rows)
+    wanted = [x.strip() for x in columns.split(",")]
+    if frame.empty:
+        return pd.DataFrame(columns=wanted)
+    for col in wanted:
+        if col not in frame.columns:
+            frame[col] = None
+    return frame[wanted]
 
 
 def _inject_css():
     st.markdown("""<style>
-    .hp-hero{padding:26px;border-radius:22px;background:linear-gradient(120deg,#071326,#10304c 58%,#075b63);border:1px solid #22d3ee55;margin-bottom:14px}
+    .hp-hero{padding:26px;border-radius:22px;background:radial-gradient(circle at 88% 8%,rgba(196,181,253,.28),transparent 32%),linear-gradient(120deg,#0B0B22,#24205B 62%,#4F46E5);border:1px solid rgba(124,58,237,.42);margin-bottom:14px}
     .hp-hero h1{color:#f4f8ff!important;font-size:30px;margin:5px 0}
     .hp-hero p{color:#d3e7f6!important;margin:0}
-    .hp-kicker{color:#5eead4;font-weight:800;letter-spacing:2px;font-size:11px}
+    .hp-kicker{color:#C4B5FD;font-weight:800;letter-spacing:2px;font-size:11px}
     .hp-note{background:#22d3ee12;border:1px solid #22d3ee35;padding:12px;border-radius:12px;margin:8px 0}
     [data-testid="stSegmentedControl"]{background:rgba(54,217,197,.08);border:1px solid rgba(54,217,197,.35);padding:5px;border-radius:14px}
     [data-testid="stSegmentedControl"] button{border-radius:10px!important;font-weight:650!important}
-    div[data-testid="stMetric"]{background:#0b2043;border:1px solid #22d3ee33;padding:12px;border-radius:14px}
+    div[data-testid="stMetric"]{background:#FFFFFF;border:1px solid #ECEAF8;padding:12px;border-radius:14px}
     </style>""", unsafe_allow_html=True)
 
 
@@ -157,10 +133,6 @@ MIND_QUESTIONS = [
 ]
 
 
-
-def _recent(sid, table, columns, days=7, order="log_date DESC"):
-    start = (date.today() - timedelta(days=days-1)).isoformat()
-    return _df(f"SELECT {columns} FROM {table} WHERE student_id=? AND log_date>=? ORDER BY {order}", (sid, start))
 
 
 
@@ -231,13 +203,17 @@ def _mind_history_profile(total, total_questions=16):
         return "Developing practice result"
     return "Practice opportunity"
 
-def render_health_power(st, student_id=None):
+def render_health_power(st, student_id=None, supabase_client=None):
     """Render Health Power inside the authenticated AB SCHOOL LOOP AI app."""
+    global _SUPABASE
+    _SUPABASE = supabase_client
+    if _SUPABASE is None:
+        st.error("Supabase connection is required for Health Power. No local SQLite fallback is enabled.")
+        return
     if student_id is None or not str(student_id).strip():
         st.warning("A valid logged-in student ID is required to open Health Power.")
         return
     sid = str(student_id).strip()[:100]
-    _init_db()
     _ensure_builtin_audio()
     _inject_css()
     today = date.today().isoformat()
@@ -271,7 +247,7 @@ def render_health_power(st, student_id=None):
             outdoors = st.checkbox("Outdoor activity", key="hp_act_out")
             submit = st.form_submit_button("Save Activity", use_container_width=True)
             if submit:
-                _save("INSERT INTO activity_logs(student_id,log_date,activity,minutes,outdoor,created_at) VALUES(?,?,?,?,?,?)", (sid,d.isoformat(),kind,int(mins),int(outdoors),datetime.now().isoformat(timespec="seconds")))
+                _insert("activity_logs", {"student_id":sid,"log_date":d.isoformat(),"activity":kind,"minutes":int(mins),"outdoor":int(outdoors),"created_at":datetime.now().isoformat(timespec="seconds")})
                 st.success("Activity record saved!"); st.rerun()
         if not activity.empty:
             st.dataframe(activity.rename(columns={"log_date":"Date","activity":"Activity","minutes":"Minutes","outdoor":"Outdoor"}), use_container_width=True, hide_index=True)
@@ -292,7 +268,7 @@ def render_health_power(st, student_id=None):
                 dur=((wm-bm)%(24*60))/60
                 if dur<=0 or dur>18: st.error("Please check the time again. The entered duration is not valid.")
                 else:
-                    _save("INSERT INTO sleep_logs(student_id,log_date,sleep_time,wake_time,duration,created_at) VALUES(?,?,?,?,?,?)", (sid,sd.isoformat(),bed.strftime("%H:%M"),wake.strftime("%H:%M"),round(dur,2),datetime.now().isoformat(timespec="seconds")))
+                    _insert("sleep_logs", {"student_id":sid,"log_date":sd.isoformat(),"sleep_time":bed.strftime("%H:%M"),"wake_time":wake.strftime("%H:%M"),"duration":round(dur,2),"created_at":datetime.now().isoformat(timespec="seconds")})
                     st.success(f"Sleep entry saved: {dur:.1f} hours"); st.rerun()
         if not sleep.empty:
             st.dataframe(sleep.rename(columns={"log_date":"Date","sleep_time":"Bedtime","wake_time":"Wake-up","duration":"Hours"}),use_container_width=True,hide_index=True)
@@ -313,7 +289,7 @@ def render_health_power(st, student_id=None):
             sf = st.form_submit_button("Save Food Learning", use_container_width=True)
             if sf:
                 food_label = selected + (" — " + note.strip() if note.strip() else "")
-                _save("INSERT INTO food_logs(student_id,log_date,food_name,meal_type,created_at) VALUES(?,?,?,?,?)", (sid,fd.isoformat(),food_label,meal,datetime.now().isoformat(timespec="seconds")))
+                _insert("food_logs", {"student_id":sid,"log_date":fd.isoformat(),"food_name":food_label,"meal_type":meal,"created_at":datetime.now().isoformat(timespec="seconds")})
                 st.success("Food learning record saved."); st.rerun()
         if not food.empty: st.dataframe(food.rename(columns={"log_date":"Date","food_name":"Food / Note","meal_type":"Meal"}),use_container_width=True,hide_index=True)
         else: st.info("Food learning records will appear here.")
@@ -331,7 +307,7 @@ def render_health_power(st, student_id=None):
             if calc:
                 hm=height/100.0
                 val=weight/(hm**2)
-                _save("INSERT INTO bmi_logs(student_id,log_date,age,height_cm,weight_kg,bmi,created_at) VALUES(?,?,?,?,?,?,?)", (sid,bd.isoformat(),int(age),float(height),float(weight),round(val,1),datetime.now().isoformat(timespec="seconds")))
+                _insert("bmi_logs", {"student_id":sid,"log_date":bd.isoformat(),"age":int(age),"height_cm":float(height),"weight_kg":float(weight),"bmi":round(val,1),"created_at":datetime.now().isoformat(timespec="seconds")})
                 st.success(f"BMI calculation saved: {val:.1f}")
                 age_note, bmi_steps = _bmi_growth_report(int(age))
                 st.markdown("### Growth context")
@@ -370,7 +346,7 @@ def render_health_power(st, student_id=None):
                         started = datetime.fromisoformat(running_session["started_at"])
                         elapsed_seconds = max(0, (datetime.now() - started).total_seconds())
                         elapsed_minutes = max(1, int(round(elapsed_seconds / 60)))
-                        _save("INSERT INTO music_logs(student_id,log_date,sound_type,duration_minutes,created_at) VALUES(?,?,?,?,?)", (sid,date.today().isoformat(),running_session.get("sound", chosen),elapsed_minutes,datetime.now().isoformat(timespec="seconds")))
+                        _insert("music_logs", {"student_id":sid,"log_date":date.today().isoformat(),"sound_type":running_session.get("sound", chosen),"duration_minutes":elapsed_minutes,"created_at":datetime.now().isoformat(timespec="seconds")})
                         st.session_state.pop(music_session_key, None)
                         st.success(f"Listening session saved automatically: {elapsed_minutes} minute(s).")
                         st.rerun()
@@ -404,7 +380,7 @@ def render_health_power(st, student_id=None):
                 total=sum(scores.values())
                 st.session_state.hp_mind_result={"scores":scores,"total":total,"answers":answers}
                 st.session_state.hp_mind_saved_attempt=attempt
-                _save("INSERT INTO mind_skill_logs(student_id,log_date,logic_score,pattern_score,memory_score,reasoning_score,total_score,total_questions,created_at) VALUES(?,?,?,?,?,?,?,?,?)", (sid,today,scores["Logic"],scores["Pattern Recognition"],scores["Memory"],scores["Reasoning"],total,16,datetime.now().isoformat(timespec="seconds")))
+                _insert("mind_skill_logs", {"student_id":sid,"log_date":today,"logic_score":scores["Logic"],"pattern_score":scores["Pattern Recognition"],"memory_score":scores["Memory"],"reasoning_score":scores["Reasoning"],"total_score":total,"total_questions":16,"created_at":datetime.now().isoformat(timespec="seconds")})
         result=st.session_state.get("hp_mind_result")
         if result:
             st.markdown("### Practice Result & Learning Profile")
@@ -470,57 +446,44 @@ def render_health_power(st, student_id=None):
 
 
 
-def render_health_teacher_report(st, students):
-    """Read-only staff report for the separate Health Power SQLite store.
-
-    `students` must be rows/dicts from the authenticated app database. This
-    function deliberately exposes no student-facing write controls.
-    """
+def render_health_teacher_report(st, students, supabase_client=None):
+    """Read-only cloud summary for authorized school staff."""
     st.markdown("### Health Power · Student Activity Overview")
     if not students:
         st.info("No student accounts are available yet.")
         return
-    _init_db()
-    con = _connect()
+    if supabase_client is None:
+        st.warning("Supabase is not connected; Health Power report is unavailable.")
+        return
+    tables = ["activity_logs", "sleep_logs", "food_logs", "music_logs", "mind_skill_logs"]
+    all_rows = {}
     try:
+        for table in tables:
+            all_rows[table] = supabase_client.table(table).select("*").order("created_at", desc=True).limit(10000).execute().data or []
         summaries = []
         for student in students:
             sid = str(student.get("id", ""))
-            if not sid:
-                continue
-            row = con.execute("""SELECT
-                (SELECT COUNT(*) FROM activity_logs WHERE student_id=?) AS activity_count,
-                (SELECT COALESCE(SUM(minutes),0) FROM activity_logs WHERE student_id=?) AS activity_minutes,
-                (SELECT COUNT(*) FROM sleep_logs WHERE student_id=?) AS sleep_count,
-                (SELECT COUNT(*) FROM food_logs WHERE student_id=?) AS food_count,
-                (SELECT COUNT(*) FROM music_logs WHERE student_id=?) AS music_sessions,
-                (SELECT COUNT(*) FROM mind_skill_logs WHERE student_id=?) AS mind_attempts,
-                (SELECT MAX(created_at) FROM (
-                    SELECT created_at FROM activity_logs WHERE student_id=? UNION ALL
-                    SELECT created_at FROM sleep_logs WHERE student_id=? UNION ALL
-                    SELECT created_at FROM food_logs WHERE student_id=? UNION ALL
-                    SELECT created_at FROM music_logs WHERE student_id=? UNION ALL
-                    SELECT created_at FROM mind_skill_logs WHERE student_id=?
-                )) AS last_activity
-            """, (sid,sid,sid,sid,sid,sid,sid,sid,sid,sid,sid)).fetchone()
+            mine = {name: [r for r in rows if str(r.get("student_id", "")) == sid] for name, rows in all_rows.items()}
+            activity = mine["activity_logs"]
+            dates = [r.get("created_at", "") for rows in mine.values() for r in rows if r.get("created_at")]
             summaries.append({
                 "Student": student.get("full_name", "Student"),
                 "Class": student.get("grade", ""),
-                "Activity entries": row["activity_count"],
-                "Activity minutes": row["activity_minutes"],
-                "Sleep entries": row["sleep_count"],
-                "Food learning": row["food_count"],
-                "Music sessions saved": row["music_sessions"],
-                "Mind practice attempts": row["mind_attempts"],
-                "Last saved activity": row["last_activity"] or "—",
+                "Activity entries": len(activity),
+                "Activity minutes": sum(int(r.get("minutes") or 0) for r in activity),
+                "Sleep entries": len(mine["sleep_logs"]),
+                "Food learning": len(mine["food_logs"]),
+                "Music sessions saved": len(mine["music_logs"]),
+                "Mind practice attempts": len(mine["mind_skill_logs"]),
+                "Last saved activity": max(dates) if dates else "—",
             })
         if summaries:
             st.dataframe(pd.DataFrame(summaries), use_container_width=True, hide_index=True)
-            st.caption("Read-only summary of saved Health Power records. Music duration is measured between the student pressing Start and Finish; it does not verify audio playback continuously.")
+            st.caption("Read-only summary of saved Health Power records. Music duration is based on the student's recorded session.")
         else:
             st.info("No Health Power records are available.")
-    finally:
-        con.close()
+    except Exception as exc:
+        st.warning(f"Health Power cloud report unavailable: {type(exc).__name__}")
 
 
 if __name__ == "__main__":
