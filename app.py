@@ -2003,9 +2003,14 @@ elif page == T["analytics"]:
         st.info(
             "Complete your first quiz to unlock analytics."
         )
-
+# -------------------------------------------------
+# STUDENT PROGRESS ANALYTICS (SUPABASE)
+# EDITOR: ADD / UPDATE
+# TEACHER: VIEW ALL
+# STUDENT: VIEW OWN
+# -------------------------------------------------
   
-if page == T["progress"]:
+if page == T["progress analytics"]:
 
     st.divider()
     st.subheader("📈 Progress Analytics")
