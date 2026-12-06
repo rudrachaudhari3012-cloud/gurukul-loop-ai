@@ -526,7 +526,14 @@ def _render_teacher(st, user, supabase_client, api_key):
         st.info("No student accounts have been registered yet.")
 
 
-def render_ai_advanced_coach(st, user: dict, supabase_client=None):
+def render_ai_advanced_coach(
+    st,
+    user: dict,
+    app_db_path: str,
+    supabase_client=None,
+    *args,
+    **kwargs
+):
     """Render student-only personal coach or teacher class overview."""
     st.markdown("""
     <style>
