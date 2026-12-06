@@ -2005,35 +2005,32 @@ elif page == T["analytics"]:
         )
 
   
-# -------------------------------------------------
-# STUDENT PROGRESS ANALYTICS (SUPABASE)
-# EDITOR: ADD / UPDATE
-# TEACHER: VIEW ALL
-# STUDENT: VIEW OWN
-# -------------------------------------------------
 if page == T["progress"]:
 
-st.divider()
-st.subheader("📈 Progress Analytics")
+    st.divider()
+    st.subheader("📈 Progress Analytics")
 
-role = str(user.get("role", "")).strip().lower()
-current_user_id = int(user["id"])
+    role = str(user.get("role", "")).strip().lower()
+    current_user_id = int(user["id"])
 
-# Fetch students
-try:
-    users_response = (
-        SUPABASE.table("users")
-        .select("id, full_name, username, role")
-        .execute()
-    )
-    all_users = users_response.data or []
-    students = [
-        u for u in all_users
-        if str(u.get("role", "")).strip().lower() == "student"
-    ]
-except Exception as exc:
-    st.error(f"Could not load students: {exc}")
-    students = []
+    # Fetch students
+    try:
+        users_response = (
+            SUPABASE.table("users")
+            .select("id, full_name, username, role")
+            .execute()
+        )
+
+        all_users = users_response.data or []
+
+        students = [
+            u for u in all_users
+            if str(u.get("role", "")).strip().lower() == "student"
+        ]
+
+    except Exception as exc:
+        st.error(f"Could not load students: {exc}")
+        students = []
 
 # -------------------------------------------------
 # EDITOR: ADD / UPDATE PROGRESS
