@@ -22,14 +22,14 @@ def show_learning_dashboard(style_chart):
 # THEME
 # ============================================================
 
-BG = "#061225"
-CARD = "#0B1D35"
-CYAN = "#22D3EE"
-MINT = "#5EEAD4"
-PURPLE = "#A78BFA"
-GOLD = "#FBBF24"
-WHITE = "#F4F8FF"
-MUTED = "#A9BCD2"
+BG = "#F8F7FF"
+CARD = "#FFFFFF"
+CYAN = "#4F46E5"
+MINT = "#14B8A6"
+PURPLE = "#7C3AED"
+GOLD = "#F59E0B"
+WHITE = "#0F0F2D"
+MUTED = "#77758F"
 
 
 # ============================================================
@@ -62,37 +62,37 @@ def show_learning_dashboard():
         background:
         radial-gradient(circle at 85% 20%,
         rgba(34,211,238,.20), transparent 35%),
-        linear-gradient(120deg,#102A49,#071629,#102C46);
+        linear-gradient(120deg,#102A49,#F8F7FF,#102C46);
 
         padding:35px 30px;
         border-radius:24px;
-        border:1px solid #164E73;
+        border:1px solid #ECEAF8;
         box-shadow:0 0 30px rgba(34,211,238,.12);
         margin-bottom:25px;
     }
 
     .learning-hero h1 {
-        color:#F4F8FF;
+        color:#0F0F2D;
         font-size:38px;
         font-weight:850;
         margin-bottom:5px;
     }
 
     .learning-hero p {
-        color:#9EDFF1;
+        color:#4F46E5;
         font-size:15px;
     }
 
     .eyebrow {
-        color:#22D3EE;
+        color:#4F46E5;
         font-size:11px;
         letter-spacing:3px;
         font-weight:800;
     }
 
     .subject-card {
-        background:linear-gradient(145deg,#102B49,#08182D);
-        border:1px solid #164C70;
+        background:linear-gradient(145deg,#FFFFFF,#F8F7FF);
+        border:1px solid #ECEAF8;
         border-radius:19px;
         padding:20px;
         min-height:180px;
@@ -103,7 +103,7 @@ def show_learning_dashboard():
 
     .subject-card:hover {
         transform:translateY(-5px);
-        border-color:#22D3EE;
+        border-color:#4F46E5;
         box-shadow:0 0 22px rgba(34,211,238,.22);
     }
 
@@ -126,8 +126,8 @@ def show_learning_dashboard():
 
     .subject-status {
         display:inline-block;
-        background:#123E49;
-        color:#5EEAD4;
+        background:#EDEBFF;
+        color:#14B8A6;
         padding:6px 13px;
         border-radius:30px;
         font-size:12px;
@@ -135,7 +135,7 @@ def show_learning_dashboard():
     }
 
     .section-title {
-        color:#F4F8FF;
+        color:#0F0F2D;
         font-size:23px;
         font-weight:800;
         margin-top:22px;
@@ -143,8 +143,8 @@ def show_learning_dashboard():
     }
 
     .premium-panel {
-        background:linear-gradient(145deg,#102B49,#071629);
-        border:1px solid #164C70;
+        background:linear-gradient(145deg,#FFFFFF,#F8F7FF);
+        border:1px solid #ECEAF8;
         padding:22px;
         border-radius:20px;
         margin-bottom:15px;
@@ -154,9 +154,9 @@ def show_learning_dashboard():
         background:
         radial-gradient(circle at 10% 50%,
         rgba(167,139,250,.3),transparent 30%),
-        linear-gradient(110deg,#073B68,#075985,#123C66);
+        linear-gradient(110deg,#4F46E5,#7C3AED,#4F46E5);
 
-        border:1px solid #22D3EE;
+        border:1px solid #4F46E5;
         border-radius:20px;
         padding:25px;
         text-align:center;
@@ -170,13 +170,13 @@ def show_learning_dashboard():
     }
 
     .plan-banner p {
-        color:#A5F3FC;
+        color:#4F46E5;
     }
 
     div.stButton > button {
-        background:linear-gradient(100deg,#0891B2,#2563EB);
+        background:linear-gradient(100deg,#4F46E5,#7C3AED);
         color:white;
-        border:1px solid #22D3EE;
+        border:1px solid #4F46E5;
         border-radius:12px;
         font-weight:800;
         min-height:45px;
@@ -185,23 +185,23 @@ def show_learning_dashboard():
 
     div.stButton > button:hover {
         box-shadow:0 0 20px rgba(34,211,238,.4);
-        border-color:#5EEAD4;
+        border-color:#14B8A6;
         color:white;
     }
 
     div[data-testid="stMetric"] {
-        background:#10243D;
-        border:1px solid #164C70;
+        background:#FFFFFF;
+        border:1px solid #ECEAF8;
         padding:15px;
         border-radius:15px;
     }
 
     div[data-testid="stMetricLabel"] {
-        color:#A9BCD2;
+        color:#77758F;
     }
 
     div[data-testid="stMetricValue"] {
-        color:#22D3EE;
+        color:#4F46E5;
     }
 
     </style>
@@ -281,11 +281,11 @@ def show_learning_dashboard():
         st.markdown("""
         <div class="premium-panel">
 
-        <h2 style="color:#22D3EE;text-align:center;">
+        <h2 style="color:#4F46E5;text-align:center;">
         YOUR FUTURE STARTS HERE
         </h2>
 
-        <p style="color:#B8C7D9;text-align:center;">
+        <p style="color:#77758F;text-align:center;">
         Personalized Learning • Smart Progress Tracking
         • Better Performance
         </p>
@@ -418,7 +418,7 @@ def show_learning_dashboard():
         values=[overall, 100 - overall],
         hole=0.76,
         marker=dict(
-            colors=[CYAN, "#18304B"],
+            colors=[CYAN, "#EDEBFF"],
             line=dict(color=BG, width=2)
         ),
         textinfo="none",
@@ -560,10 +560,10 @@ def show_learning_dashboard():
         font_color=WHITE,
         yaxis=dict(
             range=[0, 100],
-            gridcolor="#19344E"
+            gridcolor="#ECEAF8"
         ),
         xaxis=dict(
-            gridcolor="#19344E"
+            gridcolor="#ECEAF8"
         ),
         height=300,
         margin=dict(t=20, b=20, l=10, r=10)
@@ -585,16 +585,16 @@ def show_learning_dashboard():
     st.markdown(f"""
     <div class="premium-panel">
 
-        <h3 style="color:#22D3EE;">
+        <h3 style="color:#4F46E5;">
         🤖 Your Learning Assistant
         </h3>
 
-        <p style="color:#F4F8FF;">
+        <p style="color:#0F0F2D;">
         Your current focus subject is
         <b>{weakest}</b>.
         </p>
 
-        <p style="color:#A9BCD2;">
+        <p style="color:#77758F;">
         • Revise important concepts regularly.<br>
         • Practice questions after learning each topic.<br>
         • Review your mistakes and track improvements.<br>
@@ -612,17 +612,17 @@ def show_learning_dashboard():
     <div style="
     text-align:center;
     padding:25px;
-    color:#22D3EE;
-    border-top:1px solid #164C70;
+    color:#4F46E5;
+    border-top:1px solid #ECEAF8;
     margin-top:30px;">
 
     <h3>∞ AB SCHOOL LOOP AI</h3>
 
-    <p style="color:#A9BCD2;">
+    <p style="color:#77758F;">
     Learn • Grow • Thrive
     </p>
 
-    <p style="color:#FBBF24;">
+    <p style="color:#F59E0B;">
     Keep Learning... Keep Growing... 🚀
     </p>
 
