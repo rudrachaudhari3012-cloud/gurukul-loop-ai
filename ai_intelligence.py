@@ -175,42 +175,207 @@ diagnose the student, assign an IQ label, or promise exam results. Be supportive
         st.markdown(st.session_state["ais_guru_answer"])
 
 
+def _normalise_grade(value: Any) -> str:
+    """Accept grade values stored as 'Class 11', '11', 'Std. 11', etc."""
+    raw = str(value or "").strip().lower()
+    match = re.search(r"(9|10|11|12)", raw)
+    return f"Class {match.group(1)}" if match else ""
+
+
+def _notes_subjects(grade: str) -> list[str]:
+    """NCERT-oriented subject options for the student's registered class."""
+    if grade in ("Class 9", "Class 10"):
+        return ["Mathematics", "Science", "Social Science", "English", "Hindi"]
+    if grade in ("Class 11", "Class 12"):
+        # Science stream only, as selected for AB SCHOOL LOOP AI.
+        return ["Physics", "Chemistry", "Mathematics", "Biology", "English"]
+    return []
+
+
+def _catalog_json(prompt: str, list_key: str) -> tuple[str, list[str], str]:
+    """Ask Gemini for a structured curriculum list; never silently invent a fallback."""
+    raw = _generate(prompt, 0.1)
+    data = _json_from_text(raw)
+    values = data.get(list_key, [])
+    if not isinstance(values, list):
+        raise ValueError(f"Curriculum response did not contain a valid '{list_key}' list.")
+    cleaned = []
+    for item in values:
+        value = str(item).strip()
+        if value and value not in cleaned:
+            cleaned.append(value)
+    title = str(data.get("book_title", "NCERT textbook")).strip()
+    note = str(data.get("source_note", "")).strip()
+    if not cleaned:
+        raise ValueError(
+            "AI could not confidently identify this edition's list. Please verify the "
+            "2025–26 textbook and retry; no chapter list has been guessed."
+        )
+    return title, cleaned, note
+
+
+def _get_notes_chapters(grade: str, subject: str, refresh: bool = False):
+    cache = st.session_state.setdefault("ais_notes_chapter_cache", {})
+    cache_key = f"2025-26|{grade}|{subject}"
+    if refresh:
+        cache.pop(cache_key, None)
+    if cache_key not in cache:
+        prompt = f"""
+You are preparing a curriculum index for AB SCHOOL LOOP AI Smart Notes Generator.
+Return ONLY one JSON object with keys: book_title (string), chapters (array of strings),
+and source_note (string).
+Target: {grade}; subject: {subject}; academic edition: 2025-26; board/textbook: NCERT.
+List the complete chapter titles in the correct order from the relevant NCERT 2025-26
+student textbook(s). For Class 11 and 12, this app supports the SCIENCE stream only.
+For Class 9/10 Social Science, include the relevant NCERT Social Science books/parts
+as chapter entries and make the book/part clear in each title where needed.
+Do not include exercises as chapters. Do not make up chapter names, chapter numbers,
+book titles, or claim that you accessed Shala Mitra or NCERT live. If you cannot confidently
+identify the correct 2025-26 edition's complete chapter list, return chapters as [] and
+explain the uncertainty in source_note. Do not return markdown or extra text.
+"""
+        title, chapters, note = _catalog_json(prompt, "chapters")
+        cache[cache_key] = {"book_title": title, "items": chapters, "source_note": note}
+    return cache[cache_key]
+
+
+def _get_notes_topics(grade: str, subject: str, chapter: str, refresh: bool = False):
+    cache = st.session_state.setdefault("ais_notes_topic_cache", {})
+    cache_key = f"2025-26|{grade}|{subject}|{chapter}"
+    if refresh:
+        cache.pop(cache_key, None)
+    if cache_key not in cache:
+        prompt = f"""
+Return ONLY JSON with keys: book_title (string), topics (array of strings), source_note (string).
+Curriculum: NCERT 2025-26; class: {grade}; subject: {subject}; selected chapter: {chapter}.
+List the main teachable concepts/subtopics in this exact chapter in a sensible textbook order.
+Include all major concepts but do not invent unrelated topics. Do not reproduce textbook prose.
+If the chapter cannot be identified confidently, return topics as [] and explain in source_note.
+Do not claim you accessed Shala Mitra or NCERT live. No markdown fences.
+"""
+        title, topics, note = _catalog_json(prompt, "topics")
+        cache[cache_key] = {"book_title": title, "items": topics, "source_note": note}
+    return cache[cache_key]
+
+
 def _render_notes(student, supabase):
     st.subheader("Smart Notes Generator")
+    st.caption("Your registered class is used automatically. Choose a subject, chapter and topic.")
+
+    grade = _normalise_grade(student.get("grade"))
+    if not grade:
+        st.warning("Smart Notes currently supports student accounts in Class 9 to Class 12.")
+        return
+
+    subjects = _notes_subjects(grade)
+    if not subjects:
+        st.warning("No subjects are configured for this class yet.")
+        return
+
+    st.markdown(f"**Registered Class:** {grade}  ·  **Textbook edition:** NCERT 2025–26")
+    st.caption("Chapter and topic lists are AI-assisted; please cross-check the exact edition and chapter titles with your school textbook.")
+    if grade in ("Class 11", "Class 12"):
+        st.caption("Stream: Science")
+
+    subject = st.selectbox("Select Subject", subjects, key=f"ais_notes_subject_{grade.replace(' ', '_')}")
+    chapter_cache_key = f"2025-26|{grade}|{subject}"
+    refresh_chapters = st.button("↻ Refresh chapter list", key="ais_notes_refresh_chapters")
+
+    try:
+        with st.spinner(f"Loading {grade} {subject} chapters..."):
+            chapter_data = _get_notes_chapters(grade, subject, refresh=refresh_chapters)
+    except Exception as exc:
+        st.error(f"Chapter list could not be loaded: {exc}")
+        st.info("Check GEMINI_API_KEY in Streamlit Secrets, then use Refresh chapter list.")
+        return
+
+    st.caption(f"Textbook: {chapter_data.get('book_title', 'NCERT textbook')}")
+    if chapter_data.get("source_note"):
+        st.caption(chapter_data["source_note"])
+    chapters = chapter_data.get("items", [])
+    chapter = st.selectbox("Select Chapter", chapters, key=f"ais_notes_chapter_{grade}_{subject}")
+
+    refresh_topics = st.button("↻ Refresh topic list", key="ais_notes_refresh_topics")
+    try:
+        with st.spinner("Loading chapter topics..."):
+            topic_data = _get_notes_topics(grade, subject, chapter, refresh=refresh_topics)
+    except Exception as exc:
+        st.error(f"Topic list could not be loaded: {exc}")
+        return
+
+    if topic_data.get("source_note"):
+        st.caption(topic_data["source_note"])
+    topics = topic_data.get("items", [])
+    topic_options = ["Full Chapter Notes"] + topics
+    topic = st.selectbox("Select Topic", topic_options, key=f"ais_notes_topic_{grade}_{subject}_{abs(hash(chapter))}")
+
     c1, c2 = st.columns(2)
     with c1:
-        subject = st.selectbox("Subject", ["Physics", "Chemistry", "Mathematics", "Biology", "English", "Other"], key="ais_notes_subject")
-        chapter = st.text_input("Chapter", key="ais_notes_chapter")
-    with c2:
-        topic = st.text_input("Topic", key="ais_notes_topic")
         language = st.selectbox("Notes language", ["English", "Gujarati", "Hindi"], key="ais_notes_language")
-    detail = st.selectbox("Detail level", ["Detailed classroom notes", "Exam revision notes", "Concepts with worked examples"], key="ais_notes_detail")
-    if st.button("Generate notes", type="primary", key="ais_notes_run"):
-        if not chapter.strip() or not topic.strip():
-            st.warning("Enter both chapter and topic.")
-        else:
-            prompt = f"""
-Create original, accurate, student-friendly notebook notes.
-Class: {student.get('grade') or 'Not specified'}
-Subject: {subject}; Chapter: {chapter}; Topic: {topic}
-Language: {language}; Style: {detail}.
-Use headings: Overview, Prerequisite ideas, Core concepts, Definitions,
-Formulas and symbol meanings (when relevant), worked examples (when relevant),
-common mistakes, exam-useful points, quick revision, and practice questions with answers.
-Explain step by step. Do not invent textbook page numbers or claim these are verbatim textbook notes.
+    with c2:
+        detail = st.selectbox(
+            "Notes style",
+            ["Detailed classroom notes", "Exam revision notes", "Concepts with worked examples"],
+            key="ais_notes_detail",
+        )
+
+    if st.button("✨ Generate Smart Notes", type="primary", key="ais_notes_run"):
+        topic_instruction = (
+            "Cover the complete chapter, organized into its major concepts."
+            if topic == "Full Chapter Notes"
+            else f"Focus only on this selected topic/subtopic: {topic}. Briefly explain its place within the chapter."
+        )
+        prompt = f"""
+Create original, accurate, student-friendly notebook notes for AB SCHOOL LOOP AI.
+Student class: {grade}. Stream: {"Science" if grade in ("Class 11", "Class 12") else "Not applicable"}.
+Curriculum: NCERT, academic edition 2025-26.
+Subject: {subject}. Textbook: {chapter_data.get('book_title', 'NCERT textbook')}.
+Chapter: {chapter}. Topic selection: {topic}.
+{topic_instruction}
+Language: {language}. Notes style: {detail}.
+Use class-appropriate depth and explain concepts clearly. Use these headings where relevant:
+1. Chapter/topic overview
+2. Learning objectives
+3. Important definitions and key terms
+4. Core concepts explained step by step
+5. Formulae, symbols and SI units (where relevant)
+6. Diagrams described in words or simple labelled text (where relevant)
+7. Solved examples (where relevant)
+8. Common mistakes and exam-useful points
+9. Quick revision summary
+10. Practice questions with answers
+For Mathematics and Science, show working and explain symbols. For English/Hindi,
+cover the lesson's themes, vocabulary and learning points without reproducing long passages.
+For Social Science, organize facts, concepts, timelines/maps and key terms where relevant.
+Write original notes; do not reproduce textbook paragraphs, do not invent page numbers,
+and do not claim these are verbatim NCERT notes. If a fact depends on a specific textbook
+edition and you are uncertain, clearly mark it for textbook verification.
 """
-            with st.spinner("Creating notebook-style notes..."):
-                try:
-                    answer = _generate(prompt, 0.25)
-                    st.session_state["ais_notes_answer"] = answer
-                    _save_notebook(supabase, student["id"], chapter.strip(), topic.strip(), answer)
-                except Exception as exc:
-                    st.error(f"Notes could not be generated: {exc}")
+        with st.spinner("Creating your NCERT-aligned Smart Notes..."):
+            try:
+                answer = _generate(prompt, 0.2)
+                st.session_state["ais_notes_answer"] = answer
+                st.session_state["ais_notes_meta"] = {
+                    "grade": grade, "subject": subject, "chapter": chapter,
+                    "topic": topic, "language": language,
+                }
+                _save_notebook(supabase, student["id"], chapter, topic, answer)
+            except Exception as exc:
+                st.error(f"Notes could not be generated: {exc}")
+
     answer = st.session_state.get("ais_notes_answer")
     if answer:
+        meta = st.session_state.get("ais_notes_meta", {})
+        st.markdown("---")
+        st.markdown(
+            f"**{meta.get('grade', grade)} · {meta.get('subject', subject)} · "
+            f"{meta.get('chapter', chapter)} · {meta.get('topic', topic)}**"
+        )
         st.markdown(answer)
-        st.download_button("Download notes (.md)", answer, "AB_School_Loop_AI_Notes.md", "text/markdown", key="ais_notes_download")
-
+        st.download_button(
+            "Download notes (.md)", answer, "AB_School_Loop_AI_Notes.md",
+            "text/markdown", key="ais_notes_download",
+        )
 
 def _render_quiz(student, supabase):
     st.subheader("AI Quiz Engine")
@@ -430,4 +595,3 @@ def render_ai_intelligence(student: dict, supabase_client):
         _render_planner(student, supabase_client, quiz_rows)
     with tabs[5]:
         _render_doubt_solver(student, supabase_client)
-    
