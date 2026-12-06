@@ -1,3 +1,4 @@
+
 import os
 import json
 import re
@@ -92,7 +93,8 @@ def generate_ai_quiz(api_key, student_class, subject, topic, content,
 STUDENT CLASS: {student_class}
 SUBJECT: {subject}
 TOPIC TITLE: {topic}
-NCERT STUDY CONTEXT (no student notes are required):\n{content}
+NCERT STUDY CONTEXT (no student notes are required):
+{content}
 
 PREVIOUS PERFORMANCE (use only to tune difficulty):
 {json.dumps(previous_performance, ensure_ascii=False)}
@@ -102,6 +104,7 @@ RECENT QUESTIONS TO AVOID REPEATING:
 
 Create a fresh quiz now. Return JSON only. Use 10 questions for a focused topic, 15 for a broad topic, and 20 or more only when the selected chapter/topic genuinely supports that many distinct questions.
 """
+
     response = client.models.generate_content(
         model="gemini-3.5-flash-lite",
         contents=prompt,
@@ -111,71 +114,86 @@ Create a fresh quiz now. Return JSON only. Use 10 questions for a focused topic,
             "response_mime_type": "application/json"
         }
     )
+
     raw = (response.text or "").strip()
     raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
     data = json.loads(raw)
+
     if not isinstance(data, dict) or not isinstance(data.get("questions"), list):
         raise ValueError("The quiz response had an invalid format. Please generate again.")
 
     cleaned = []
+
     for item in data["questions"]:
         if not isinstance(item, dict):
             continue
+
         qtype = str(item.get("type", "mcq")).lower().strip()
+
         if qtype not in {"mcq", "true_false", "multiple_select"}:
             qtype = "mcq"
+
         question = str(item.get("question", "")).strip()
         options = item.get("options", [])
         correct = item.get("correct_answers", [])
+
         if not question or not isinstance(options, list) or len(options) < 2:
             continue
+
         try:
             correct = sorted({int(x) for x in correct})
         except (TypeError, ValueError):
             continue
+
         if not correct or any(x < 0 or x >= len(options) for x in correct):
             continue
+
         if qtype != "multiple_select" and len(correct) != 1:
             continue
+
         if qtype == "true_false" and len(options) != 2:
             continue
+
         cleaned.append({
             "type": qtype,
             "question": question,
             "options": [str(x) for x in options],
             "correct_answers": correct,
-            "explanation": str(item.get("explanation", "Explanation not provided.")).strip(),
+            "explanation": str(
+                item.get("explanation", "Explanation not provided.")
+            ).strip(),
             "difficulty": str(item.get("difficulty", "Medium")).title(),
             "concept": str(item.get("concept", topic)).strip()
         })
 
     if len(cleaned) < 10:
         raise ValueError(
-            f"Only {len(cleaned)} valid questions were generated. Add more topic content and try again."
+            f"Only {len(cleaned)} valid questions were generated. "
+            "Add more topic content and try again."
         )
+
     data["questions"] = cleaned
     return data
 
 
 def _generate_curriculum_list(prompt, api_key=None, field_name="items"):
-    """Return a complete, de-duplicated curriculum list with safe retries.
+    """Return a complete, de-duplicated curriculum list with safe retries."""
 
-    Temporary Gemini overload / quota responses are retried with backoff.
-    Invalid credentials and other permanent errors are surfaced immediately.
-    """
     delays = (2, 5, 10, 20, 30)
+
     retry_markers = (
         "429", "503", "500", "502", "504", "unavailable",
         "resource_exhausted", "resource exhausted", "too many requests",
-        "rate limit", "quota", "high demand", "overloaded", "deadline exceeded",
-        "temporarily", "internal error"
+        "rate limit", "quota", "high demand", "overloaded",
+        "deadline exceeded", "temporarily", "internal error"
     )
+
     last_error = None
 
     for attempt in range(len(delays) + 1):
         try:
-            # Recreate the client for each attempt so a failed connection is not reused.
             client = _get_client(api_key)
+
             response = client.models.generate_content(
                 model="gemini-3.5-flash-lite",
                 contents=prompt,
@@ -185,15 +203,26 @@ def _generate_curriculum_list(prompt, api_key=None, field_name="items"):
                     "max_output_tokens": 8192
                 }
             )
+
             raw = (response.text or "").strip()
-            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
+            raw = re.sub(
+                r"^```(?:json)?\s*|\s*```$",
+                "",
+                raw,
+                flags=re.IGNORECASE
+            )
+
             data = json.loads(raw)
             values = data.get(field_name, []) if isinstance(data, dict) else []
+
             if not isinstance(values, list):
-                raise ValueError(f"Gemini response did not contain a valid {field_name} list.")
+                raise ValueError(
+                    f"Gemini response did not contain a valid {field_name} list."
+                )
 
             cleaned = []
             seen = set()
+
             for value in values:
                 if isinstance(value, str):
                     item = value.strip()
@@ -201,22 +230,33 @@ def _generate_curriculum_list(prompt, api_key=None, field_name="items"):
                     item = str(value.get("title", "")).strip()
                 else:
                     continue
+
                 if item and item.casefold() not in seen:
                     cleaned.append(item)
                     seen.add(item.casefold())
+
             if cleaned:
                 return cleaned
-            raise ValueError(f"Gemini returned an empty {field_name} list. Check the class, subject and chapter.")
+
+            raise ValueError(
+                f"Gemini returned an empty {field_name} list. "
+                "Check the class, subject and chapter."
+            )
 
         except json.JSONDecodeError as exc:
             last_error = f"Gemini returned invalid JSON: {exc}"
-            # A malformed response can be transient; retry a couple of times.
+
             if attempt >= 2:
                 break
+
         except Exception as exc:
             last_error = str(exc) or exc.__class__.__name__
             lowered = last_error.lower()
-            is_retryable = any(marker in lowered for marker in retry_markers)
+
+            is_retryable = any(
+                marker in lowered for marker in retry_markers
+            )
+
             if not is_retryable:
                 break
 
@@ -226,17 +266,27 @@ def _generate_curriculum_list(prompt, api_key=None, field_name="items"):
     raise ValueError(
         "Could not load the curriculum list after retrying. "
         f"Last Gemini error: {last_error}. "
-        "Please retry in a few minutes; if it continues, check the GEMINI_API_KEY and Gemini API quota."
+        "Please retry in a few minutes; if it continues, "
+        "check the GEMINI_API_KEY and Gemini API quota."
     )
 
 
-def generate_ncert_chapters(student_class, subject, api_key=None, edition="2025-26", board="NCERT"):
+def generate_ncert_chapters(
+    student_class,
+    subject,
+    api_key=None,
+    edition="2025-26",
+    board="NCERT"
+):
     """Return the complete ordered chapter list for the requested NCERT class/subject."""
+
     board_name = str(board or "NCERT").strip()
+
     if "GSEB" in board_name.upper() or "GUJARAT" in board_name.upper():
         curriculum = "Gujarat State Board (GSEB/GCERT) textbook"
     else:
         curriculum = "NCERT textbook"
+
     prompt = f"""You are building a complete school curriculum navigation list.
 Return ONLY valid JSON in this exact shape: {{"chapters":["Chapter 1 title","Chapter 2 title"]}}.
 Task: list EVERY chapter in the official {curriculum} for academic session {edition}, {student_class}, subject {subject}.
@@ -250,16 +300,27 @@ Requirements:
 - If the official book cannot be verified, return an empty list rather than guessing.
 - Before returning JSON, check that the list reaches the final chapter in the book's contents.
 """
+
     return _generate_curriculum_list(prompt, api_key, "chapters")
 
 
-def generate_ncert_topics(student_class, subject, chapter, api_key=None, edition="2025-26", board="NCERT"):
+def generate_ncert_topics(
+    student_class,
+    subject,
+    chapter,
+    api_key=None,
+    edition="2025-26",
+    board="NCERT"
+):
     """Return all meaningful section/topic headings for one selected chapter."""
+
     board_name = str(board or "NCERT").strip()
+
     if "GSEB" in board_name.upper() or "GUJARAT" in board_name.upper():
         curriculum = "Gujarat State Board (GSEB/GCERT)"
     else:
         curriculum = "NCERT"
+
     prompt = f"""You are building a complete chapter topic navigation list for students.
 Return ONLY valid JSON in this exact shape: {{"topics":["Topic 1","Topic 2"]}}.
 Textbook: {curriculum} {edition}; {student_class}; subject {subject}; chapter {chapter}.
@@ -273,4 +334,5 @@ Requirements:
 - If the official textbook contents cannot be verified, return an empty list rather than guessing.
 - Check that the final topics cover the complete chapter, not just its opening section.
 """
+
     return _generate_curriculum_list(prompt, api_key, "topics")
