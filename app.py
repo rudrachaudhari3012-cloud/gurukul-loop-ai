@@ -2041,7 +2041,11 @@ if page == T["analytics"]:
 # EDITOR: ADD / UPDATE PROGRESS
 # -------------------------------------------------
 if role == "editor":
+    
+    role = str(user.get("role", "")).strip().lower()
+    current_user_id = int(user["id"])
 
+    # અહીંથી Editor / Teacher / Student નો code
     st.info("Only Editor can add or update student progress.")
 
     if not students:
