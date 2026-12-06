@@ -377,97 +377,6 @@ edition and you are uncertain, clearly mark it for textbook verification.
             "text/markdown", key="ais_notes_download",
         )
 
-def _render_quiz(student, supabase):
-    st.subheader("AI Quiz Engine")
-    c1, c2 = st.columns(2)
-    with c1:
-        subject = st.selectbox("Subject", ["Physics", "Chemistry", "Mathematics", "Biology", "English"], key="ais_quiz_subject")
-        chapter = st.text_input("Chapter", key="ais_quiz_chapter")
-    with c2:
-        topic = st.text_input("Topic", key="ais_quiz_topic")
-        difficulty = st.selectbox("Difficulty", ["Easy", "Medium", "Hard", "JEE Main", "JEE Advanced"], key="ais_quiz_level")
-    language = st.selectbox("Quiz language", ["English", "Gujarati", "Hindi"], key="ais_quiz_lang")
-    count = st.selectbox("Number of questions", [5, 10, 15], index=1, key="ais_quiz_count")
-    if st.button("Generate quiz", type="primary", key="ais_quiz_generate"):
-        if not chapter.strip() or not topic.strip():
-            st.warning("Enter the chapter and topic first.")
-        else:
-            prompt = f"""
-Create exactly {count} original MCQs for Class {student.get('grade') or 'school'}.
-Subject: {subject}; chapter: {chapter}; topic: {topic}; difficulty: {difficulty}; language: {language}.
-Return ONLY JSON: {{"title":"...", "questions":[{{"question":"...", "options":["A","B","C","D"], "answer_index":0, "explanation":"..."}}]}}
-Each question must have exactly 4 options and answer_index must be 0,1,2,or 3.
-Use correct curriculum-level concepts and clear explanations. Do not include markdown fences.
-"""
-            with st.spinner("Generating quiz questions..."):
-                try:
-                    quiz = _json_from_text(_generate(prompt, 0.25))
-                    questions = quiz.get("questions", [])
-                    if len(questions) != count:
-                        raise ValueError(f"Expected {count} questions; AI returned {len(questions)}.")
-                    for q in questions:
-                        if len(q.get("options", [])) != 4 or q.get("answer_index") not in range(4):
-                            raise ValueError("AI returned a question with invalid options or answer key.")
-                    st.session_state["ais_active_quiz"] = {
-                        "quiz": quiz, "subject": subject, "chapter": chapter, "topic": topic
-                    }
-                    st.session_state["ais_quiz_submitted"] = False
-                    st.session_state["ais_quiz_answers"] = {}
-                except Exception as exc:
-                    st.error(f"Quiz generation failed: {exc}")
-    active = st.session_state.get("ais_active_quiz")
-    if active:
-        quiz = active["quiz"]
-        st.markdown(f"### {quiz.get('title', 'Practice Quiz')}")
-        for idx, q in enumerate(quiz["questions"]):
-            st.markdown(f"**Q{idx+1}. {q['question']}**")
-            chosen = st.radio(
-                "Select an answer",
-                options=list(range(4)),
-                format_func=lambda n, opts=q["options"]: f"{'ABCD'[n]}. {opts[n]}",
-                key=f"ais_quiz_q_{idx}",
-                index=None,
-            )
-            st.session_state["ais_quiz_answers"][idx] = chosen
-        if st.button("Submit quiz", type="primary", key="ais_quiz_submit"):
-            answers = st.session_state["ais_quiz_answers"]
-            score = sum(answers.get(i) == q["answer_index"] for i, q in enumerate(quiz["questions"]))
-            total = len(quiz["questions"])
-            try:
-                supabase.table("quiz_results").insert({
-                    "user_id": int(student["id"]),
-                    "subject": active["subject"],
-                    "topic": f"{active['chapter']} — {active['topic']}",
-                    "score": int(score),
-                    "total": int(total),
-                }).execute()
-                for q in quiz["questions"]:
-                    supabase.table("quiz_question_history").insert({
-                        "user_id": int(student["id"]),
-                        "subject": active["subject"],
-                        "topic": active["topic"],
-                        "question": q["question"][:4000],
-                    }).execute()
-                st.session_state["ais_quiz_submitted"] = True
-                st.session_state["ais_quiz_score"] = (score, total)
-            except Exception as exc:
-                st.error(f"Quiz score calculated, but saving to Supabase failed: {exc}")
-                st.session_state["ais_quiz_score"] = (score, total)
-                st.session_state["ais_quiz_submitted"] = True
-        if st.session_state.get("ais_quiz_submitted"):
-            score, total = st.session_state["ais_quiz_score"]
-            st.success(f"Your score: {score}/{total} ({score/total*100:.1f}%)")
-            for idx, q in enumerate(quiz["questions"]):
-                chosen = st.session_state["ais_quiz_answers"].get(idx)
-                correct = q["answer_index"]
-                if chosen == correct:
-                    st.success(f"Q{idx+1}: Correct")
-                else:
-                    st.error(f"Q{idx+1}: Correct answer — {'ABCD'[correct]}")
-                with st.expander(f"Explanation {idx+1}"):
-                    st.write(q.get("explanation", ""))
-
-
 def _render_weak_topics(student, supabase, quiz_rows):
     st.subheader("Weak Topic Analysis")
     st.caption("This analysis uses your saved quiz results; it is a practice guide, not a fixed label.")
@@ -580,7 +489,7 @@ def render_ai_intelligence(student: dict, supabase_client):
     )
     st.caption(f"Signed in as {student.get('full_name', 'Student')} · Class {student.get('grade') or '—'}")
     tabs = st.tabs([
-        "AI Your Guru", "Smart Notes", "AI Quiz",
+        "AI Your Guru", "Smart Notes",
         "Weak Topics", "Study Planner", "Doubt Solver"
     ])
     with tabs[0]:
@@ -588,10 +497,8 @@ def render_ai_intelligence(student: dict, supabase_client):
     with tabs[1]:
         _render_notes(student, supabase_client)
     with tabs[2]:
-        _render_quiz(student, supabase_client)
-    with tabs[3]:
         _render_weak_topics(student, supabase_client, quiz_rows)
-    with tabs[4]:
+    with tabs[3]:
         _render_planner(student, supabase_client, quiz_rows)
-    with tabs[5]:
+    with tabs[4]:
         _render_doubt_solver(student, supabase_client)
