@@ -235,7 +235,7 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
         return
     lang = default_language if default_language in ("English", "ગુજરાતી", "हिन्दी") else "English"
     st.caption(f"Learning language: {lang} · Set it from the website language selector.")
-    board = st.selectbox("Curriculum / Board", ["GSEB / GCERT", "NCERT / CBSE"], key="cm_board")
+    board = st.selectbox("Curriculum / Board", ["GSEB / NCERT", "NCERT / CBSE"], key="cm_board")
     subjects_by_class = {
       "Class 6":["Mathematics","Science","Social Science","English","Gujarati","Hindi","Sanskrit"],
       "Class 7":["Mathematics","Science","Social Science","English","Gujarati","Hindi","Sanskrit"],
