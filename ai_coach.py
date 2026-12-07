@@ -3,17 +3,29 @@ import os
 import json
 import re
 import time
+import random
+from functools import lru_cache
 from google import genai
 
 
-# ==========================================
+# =====================================================
 # CONFIGURATION
-# ==========================================
+# =====================================================
 
 GEMINI_MODEL = os.getenv(
     "GEMINI_MODEL",
     "gemini-3.8-flash"
-)
+).strip()
+
+# Optional comma-separated fallback models.
+# Configure GEMINI_FALLBACK_MODELS in Streamlit Secrets.
+FALLBACK_MODELS = [
+    x.strip()
+    for x in os.getenv("GEMINI_FALLBACK_MODELS", "").split(",")
+    if x.strip()
+]
+
+MAX_RETRIES = 4
 
 SYSTEM_PROMPT = """
 You are AB SCHOOL LOOP AI Coach.
@@ -31,7 +43,7 @@ subject, chapter and selected topic.
 
 When student notes are not supplied, use established NCERT textbook knowledge.
 
-Match the language of the supplied topic/content.
+Match the language selected by the student.
 
 Return ONLY valid JSON with this exact structure:
 {
@@ -55,7 +67,7 @@ Rules:
   15 for medium and 20 for long topics.
 - Never pad a short topic with repetitive questions.
 - Mix Easy, Medium and Hard questions.
-- Include MCQ, true/false, multiple-select and reasoning questions.
+- Include MCQ, true/false and multiple-select.
 - True/false must have exactly two options.
 - MCQ must have four options.
 - Multiple-select must have four options.
@@ -67,9 +79,22 @@ Rules:
 """
 
 
-# ==========================================
-# GEMINI CLIENT
-# ==========================================
+# =====================================================
+# MODEL MANAGEMENT
+# =====================================================
+
+def _get_model_list():
+
+    models = [GEMINI_MODEL] + FALLBACK_MODELS
+
+    unique = []
+
+    for model in models:
+        if model and model not in unique:
+            unique.append(model)
+
+    return unique
+
 
 def _get_client(api_key=None):
 
@@ -84,28 +109,134 @@ def _get_client(api_key=None):
     return genai.Client(api_key=key)
 
 
-# ==========================================
+# =====================================================
+# ERROR HANDLING AND RETRIES
+# =====================================================
+
+def _is_retryable_error(exc):
+
+    message = str(exc).lower()
+
+    permanent_markers = (
+        "api_key_invalid",
+        "invalid api key",
+        "api key not valid",
+        "permission_denied",
+        "unauthenticated",
+        "authentication",
+        "model not found",
+        "not_found",
+        "unsupported model",
+        "invalid_argument",
+        "billing account",
+    )
+
+    if any(x in message for x in permanent_markers):
+        return False
+
+    retry_markers = (
+        "429",
+        "500",
+        "502",
+        "503",
+        "504",
+        "unavailable",
+        "resource_exhausted",
+        "resource exhausted",
+        "too many requests",
+        "rate limit",
+        "quota",
+        "high demand",
+        "overloaded",
+        "deadline exceeded",
+        "temporarily",
+        "internal error",
+        "timeout",
+        "timed out",
+        "connection",
+    )
+
+    return any(x in message for x in retry_markers)
+
+
+def _generate_with_retry(
+    client,
+    contents,
+    config=None,
+    models=None,
+    retries=MAX_RETRIES
+):
+    """
+    Tries the primary model first.
+    Retries temporary failures.
+    Automatically moves to configured fallback models.
+    """
+
+    models = models or _get_model_list()
+
+    errors = []
+
+    for model in models:
+
+        model_error = None
+
+        for attempt in range(retries):
+
+            try:
+
+                return client.models.generate_content(
+                    model=model,
+                    contents=contents,
+                    config=config
+                )
+
+            except Exception as exc:
+
+                model_error = exc
+
+                if not _is_retryable_error(exc):
+                    break
+
+                if attempt < retries - 1:
+
+                    delay = min(
+                        2 ** attempt + random.uniform(0.5, 1.5),
+                        30
+                    )
+
+                    time.sleep(delay)
+
+        errors.append(
+            f"{model}: {model_error}"
+        )
+
+    raise RuntimeError(
+        "All configured Gemini models failed. "
+        + " | ".join(errors)
+    )
+
+
+# =====================================================
 # SAFE JSON PARSER
-# ==========================================
+# =====================================================
 
 def _extract_json(response):
 
     if response is None:
-        raise ValueError("Gemini returned an empty response object.")
+        raise ValueError("Gemini returned an empty response.")
 
-    # First try structured parsed response
     parsed = getattr(response, "parsed", None)
 
     if isinstance(parsed, dict):
         return parsed
 
     if parsed is not None and hasattr(parsed, "model_dump"):
+
         parsed_data = parsed.model_dump()
 
         if isinstance(parsed_data, dict):
             return parsed_data
 
-    # Then try normal text response
     try:
         raw = response.text
     except Exception:
@@ -117,12 +248,8 @@ def _extract_json(response):
             "The response may have been blocked or truncated."
         )
 
-    raw = str(raw).strip()
+    raw = str(raw).strip().lstrip("\ufeff")
 
-    # Remove BOM
-    raw = raw.lstrip("\ufeff")
-
-    # Remove Markdown code fences
     raw = re.sub(
         r"^\s*```(?:json)?\s*",
         "",
@@ -138,8 +265,8 @@ def _extract_json(response):
 
     raw = raw.strip()
 
-    # Direct JSON parsing
     try:
+
         data = json.loads(raw)
 
         if isinstance(data, dict):
@@ -148,21 +275,20 @@ def _extract_json(response):
     except json.JSONDecodeError:
         pass
 
-    # Recover JSON object if extra text exists
     start = raw.find("{")
     end = raw.rfind("}")
 
     if start != -1 and end > start:
 
-        json_part = raw[start:end + 1]
-
         try:
-            data = json.loads(json_part)
+
+            data = json.loads(raw[start:end + 1])
 
             if isinstance(data, dict):
                 return data
 
         except json.JSONDecodeError as exc:
+
             raise ValueError(
                 f"Gemini returned invalid JSON: {exc}"
             ) from exc
@@ -172,26 +298,44 @@ def _extract_json(response):
     )
 
 
-# ==========================================
+# =====================================================
 # AI CHAT
-# ==========================================
+# =====================================================
 
 def create_ai_chat(api_key=None):
 
     client = _get_client(api_key)
 
-    return client.chats.create(
-        model=GEMINI_MODEL,
-        config={
-            "system_instruction": SYSTEM_PROMPT,
-            "temperature": 0.7
-        }
+    errors = []
+
+    for model in _get_model_list():
+
+        try:
+
+            return client.chats.create(
+                model=model,
+                config={
+                    "system_instruction": SYSTEM_PROMPT,
+                    "temperature": 0.7
+                }
+            )
+
+        except Exception as exc:
+
+            errors.append(f"{model}: {exc}")
+
+            if not _is_retryable_error(exc):
+                continue
+
+    raise RuntimeError(
+        "Could not initialize AI Coach. "
+        + " | ".join(errors)
     )
 
 
-# ==========================================
+# =====================================================
 # AI QUIZ GENERATOR
-# ==========================================
+# =====================================================
 
 def generate_ai_quiz(
     api_key,
@@ -215,6 +359,12 @@ STUDENT CLASS: {student_class}
 SUBJECT: {subject}
 TOPIC TITLE: {topic}
 
+SELECTED LANGUAGE:
+Use the language selected by the student.
+If the content is Gujarati, answer in Gujarati.
+If English, answer in English.
+If Hindi, answer in Hindi.
+
 NCERT STUDY CONTEXT:
 {content}
 
@@ -237,8 +387,8 @@ Generate 10 questions for a focused topic,
 
         try:
 
-            response = client.models.generate_content(
-                model=GEMINI_MODEL,
+            response = _generate_with_retry(
+                client=client,
                 contents=prompt,
                 config={
                     "system_instruction": QUIZ_SYSTEM_PROMPT,
@@ -285,10 +435,15 @@ Generate 10 questions for a focused topic,
                 if not isinstance(options, list) or len(options) < 2:
                     continue
 
+                if not isinstance(correct, list):
+                    continue
+
                 try:
+
                     correct = sorted({
                         int(x) for x in correct
                     })
+
                 except (TypeError, ValueError):
                     continue
 
@@ -333,6 +488,7 @@ Generate 10 questions for a focused topic,
                 })
 
             if len(cleaned) < 10:
+
                 raise ValueError(
                     f"Only {len(cleaned)} valid questions generated."
                 )
@@ -349,13 +505,13 @@ Generate 10 questions for a focused topic,
                 time.sleep(2 * (attempt + 1))
 
     raise ValueError(
-        f"Quiz generation failed after retries: {last_error}"
+        f"Quiz generation failed: {last_error}"
     )
 
 
-# ==========================================
+# =====================================================
 # CURRICULUM LIST GENERATOR
-# ==========================================
+# =====================================================
 
 def _generate_curriculum_list(
     prompt,
@@ -365,41 +521,16 @@ def _generate_curriculum_list(
 
     client = _get_client(api_key)
 
-    delays = (2, 4, 8, 12)
-
-    retry_markers = (
-        "429",
-        "500",
-        "502",
-        "503",
-        "504",
-        "unavailable",
-        "resource_exhausted",
-        "resource exhausted",
-        "too many requests",
-        "rate limit",
-        "quota",
-        "high demand",
-        "overloaded",
-        "deadline exceeded",
-        "temporarily",
-        "internal error",
-        "invalid json",
-        "empty response",
-        "truncated",
-        "did not return"
-    )
-
     last_error = "Unknown Gemini error"
 
     current_prompt = prompt
 
-    for attempt in range(len(delays) + 1):
+    for attempt in range(3):
 
         try:
 
-            response = client.models.generate_content(
-                model=GEMINI_MODEL,
+            response = _generate_with_retry(
+                client=client,
                 contents=current_prompt,
                 config={
                     "temperature": 0.05,
@@ -451,8 +582,6 @@ def _generate_curriculum_list(
                     cleaned.append(item)
                     seen.add(key)
 
-            # Empty list is valid when the curriculum
-            # cannot be reliably identified.
             return cleaned
 
         except Exception as exc:
@@ -463,39 +592,42 @@ def _generate_curriculum_list(
 
             lowered = last_error.lower()
 
-            is_retryable = any(
-                marker in lowered
-                for marker in retry_markers
+            permanent_markers = (
+                "api_key_invalid",
+                "invalid api key",
+                "permission_denied",
+                "unauthenticated",
+                "model not found",
+                "unsupported model",
+                "invalid_argument"
             )
 
-            if not is_retryable:
+            if any(x in lowered for x in permanent_markers):
                 break
 
-            if attempt < len(delays):
+            if attempt < 2:
 
-                # Ask Gemini to repair the previous response.
                 current_prompt = prompt + """
 
-IMPORTANT RETRY INSTRUCTION:
-Your previous response was empty or invalid.
+RETRY INSTRUCTION:
 Return a complete valid JSON object only.
 Do not use Markdown code fences.
 Do not include explanations outside JSON.
 Do not truncate the list.
 """
 
-                time.sleep(delays[attempt])
+                time.sleep(2 ** (attempt + 1))
 
-    raise ValueError(
-        "Could not load the curriculum list after retrying. "
-        f"Last Gemini error: {last_error}. "
-        "Check GEMINI_API_KEY, model availability and API quota."
+    raise RuntimeError(
+        "Could not load the curriculum list. "
+        "Please try again shortly. "
+        f"Technical details: {last_error}"
     )
 
 
-# ==========================================
+# =====================================================
 # NCERT / GSEB CHAPTER GENERATOR
-# ==========================================
+# =====================================================
 
 def generate_ncert_chapters(
     student_class,
@@ -558,9 +690,9 @@ REQUIREMENTS:
     )
 
 
-# ==========================================
+# =====================================================
 # NCERT / GSEB TOPIC GENERATOR
-# ==========================================
+# =====================================================
 
 def generate_ncert_topics(
     student_class,
