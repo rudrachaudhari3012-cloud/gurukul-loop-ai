@@ -12,7 +12,7 @@ from google import genai
 
 GEMINI_MODEL = os.getenv(
     "GEMINI_MODEL",
-    "gemini-3.5-flash-lite"
+    "gemini-3.8-flash"
 )
 
 SYSTEM_PROMPT = """
