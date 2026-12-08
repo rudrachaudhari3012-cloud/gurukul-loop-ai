@@ -305,7 +305,11 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any):
         profile = profile_row[0] if profile_row else {}
         pathways = _active_pathways(supabase_client, student_id)
     except Exception as exc:
-        st.error("FUTUREVERSE database setup is incomplete. Run the supplied futureverse_supabase.sql migration in Supabase SQL Editor. Details: " + type(exc).__name__)
+        detail = getattr(exc, "message", None) or str(exc)
+
+st.error(
+    "FUTUREVERSE DATABASE ERROR: " + str(detail)[:1000]
+)
         return
 
     with st.expander("Your interests & learning preferences", expanded=not bool(profile.get("interests"))):
