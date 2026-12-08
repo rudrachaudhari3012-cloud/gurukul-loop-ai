@@ -146,8 +146,14 @@ def _groq_json(system: str, prompt: str, max_tokens: int = 6500) -> dict:
 
 
 def _generate_pathways(evidence: dict) -> dict:
-    system = """You are FUTUREVERSE AI, a careful student future-exploration advisor. Return only valid JSON. Never decide a student's future or claim certainty. Treat grades, quiz scores and page visits as limited signals, not proof of talent. Offer 4-6 diverse, age-appropriate pathways, including adjacent options. Do not infer personality, intelligence, health, wealth or protected traits. Distinguish observed evidence from hypotheses. Avoid fabricated salaries, job guarantees, admission cutoffs, scholarships, current openings or citations. If a fact changes often, say it must be verified from the official institution/authority. Use clear English. Output keys: intro, evidence_summary, missing_information, pathways. Each pathway: key, title, field, fit_level (Exploration/Promising/Insufficient data), why_consider, evidence_used (array), confidence_note, overview, school_subject_links (array), skills_to_build (array), roadmap (array of objects with stage, suggested_timing, actions array, outcome), project_ideas (array), higher_education_routes (array), entrance_exams_to_research (array), future_scope (array), uncertainties (array), first_30_days (array)."""
-    prompt = "Create personalized exploration pathways using this anonymized student evidence. Do not overstate what the data proves. If interests are missing, explicitly say so and offer a short exploration plan instead of pretending to know the student's passion.\n\nSTUDENT EVIDENCE JSON:\n" + json.dumps(evidence, ensure_ascii=False)[:24000]
+    language = (evidence.get("profile") or {}).get("preferred_language", "English")
+    language_instructions = {
+        "English": "Write all student-facing text in clear, age-appropriate English.",
+        "ગુજરાતી": "વિદ્યાર્થીને દેખાતું તમામ લખાણ સરળ, સ્વાભાવિક ગુજરાતી ભાષામાં લખો. ટેકનિકલ શબ્દનો જરૂરી હોય ત્યાં ગુજરાતી અર્થ સાથે English શબ્દ કૌંસમાં આપી શકો.",
+        "हिन्दी": "छात्र को दिखने वाला सारा पाठ सरल, स्वाभाविक हिन्दी में लिखें। जहाँ ज़रूरी हो, तकनीकी शब्द के साथ English शब्द को कोष्ठक में दे सकते हैं।"
+    }.get(language, "Write all student-facing text in clear, age-appropriate English.")
+    system = f"""You are FUTUREVERSE AI, a careful student future-exploration advisor. Return only valid JSON. {language_instructions} Keep the JSON property names exactly as specified in English so the application can read them. Keep fit_level values exactly as one of: Exploration, Promising, Insufficient data. Never decide a student's future or claim certainty. Treat grades, quiz scores and page visits as limited signals, not proof of talent. Offer 4-6 diverse, age-appropriate pathways, including adjacent options. Do not infer personality, intelligence, health, wealth or protected traits. Distinguish observed evidence from hypotheses. Avoid fabricated salaries, job guarantees, admission cutoffs, scholarships, current openings or citations. If a fact changes often, say it must be verified from the official institution/authority. Output keys: intro, evidence_summary, missing_information, pathways. Each pathway: key, title, field, fit_level (Exploration/Promising/Insufficient data), why_consider, evidence_used (array), confidence_note, overview, school_subject_links (array), skills_to_build (array), roadmap (array of objects with stage, suggested_timing, actions array, outcome), project_ideas (array), higher_education_routes (array), entrance_exams_to_research (array), future_scope (array), uncertainties (array), first_30_days (array)."""
+    prompt = "Create personalized exploration pathways using this anonymized student evidence. Do not overstate what the data proves. If interests are missing, explicitly say so and offer a short exploration plan instead of pretending to know the student's passion. The requested response language is " + language + ".\n\nSTUDENT EVIDENCE JSON:\n" + json.dumps(evidence, ensure_ascii=False)[:24000]
     result = _groq_json(system, prompt)
     pathways = result.get("pathways")
     if not isinstance(pathways, list) or not pathways:
@@ -194,7 +200,13 @@ def _active_pathways(client: Any, student_id: int):
 
 def _chat_answer(client: Any, student_id: int, pathway_row: dict, question: str, evidence: dict, history: list):
     path = pathway_row.get("content") or {}
-    system = "You are the FUTUREVERSE AI pathway doubt solver for a school student. Explain clearly and age-appropriately. Use the selected pathway and provided evidence. Never guarantee a career outcome, salary, admission, scholarship or job. Do not ask for sensitive personal information. For changing facts (admission rules, exam dates, fees, vacancies, scholarships), explain that the student must verify the current official source. Encourage discussing major education choices with a parent/guardian and teacher."
+    language = (evidence.get("profile") or {}).get("preferred_language", "English")
+    language_instruction = {
+        "English": "Answer in clear, age-appropriate English.",
+        "ગુજરાતી": "જવાબ સરળ, સ્વાભાવિક અને ઉંમરને અનુરૂપ ગુજરાતીમાં આપો. જરૂરી ટેકનિકલ શબ્દ સાથે English શબ્દ કૌંસમાં આપી શકો.",
+        "हिन्दी": "उत्तर सरल, स्वाभाविक और उम्र के अनुकूल हिन्दी में दें। ज़रूरी तकनीकी शब्द के साथ English शब्द कोष्ठक में दे सकते हैं।"
+    }.get(language, "Answer in clear, age-appropriate English.")
+    system = "You are the FUTUREVERSE AI pathway doubt solver for a school student. " + language_instruction + " Use the selected pathway and provided evidence. Never guarantee a career outcome, salary, admission, scholarship or job. Do not ask for sensitive personal information. For changing facts (admission rules, exam dates, fees, vacancies, scholarships), explain that the student must verify the current official source. Encourage discussing major education choices with a parent/guardian and teacher."
     context = {"grade": evidence.get("grade"), "selected_pathway": path, "student_evidence_summary": evidence.get("quiz_results", [])[:10]}
     messages = [{"role": "system", "content": system + "\nCONTEXT: " + json.dumps(context, ensure_ascii=False)[:12000]}]
     for item in history[-8:]:
@@ -307,7 +319,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any):
         if st.button("Save my interests", key="fv_save_preferences"):
             try:
                 _save_preferences(supabase_client, student_id, selected_interests, language, goals)
-                st.success("Preferences saved. Your next recommendations will use these interests.")
+                st.success("Preferences saved. Your next recommendations and pathway doubt-solver answers will use " + language + ".")
                 st.rerun()
             except Exception as exc:
                 st.error("Could not save preferences: " + type(exc).__name__)
@@ -347,7 +359,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any):
         _render_pathway(st, selected_row)
         st.divider()
         st.markdown("## Ask FUTUREVERSE AI")
-        st.caption("Ask questions about the selected pathway, its roadmap, subjects, projects or study options.")
+        st.caption("Ask questions about the selected pathway, its roadmap, subjects, projects or study options. Replies follow your saved guidance language.")
         q = st.text_area("Your question", key="fv_question", placeholder="Example: What should I learn first in Class 11 to explore this field?")
         if st.button("Ask pathway doubt solver", key="fv_ask", type="primary", disabled=not bool(q.strip())):
             with st.spinner("Preparing an explanation..."):
