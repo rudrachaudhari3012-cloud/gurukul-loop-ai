@@ -247,7 +247,7 @@ def _academic_summary(evidence: dict) -> dict[str, Any]:
     }
 
 
-def _fingerprint(evidence: dict, language: str = "English") -> str:
+def _fingerprint(evidence: dict) -> str:
     """Meaningful learning evidence only; page visits do not trigger new AI calls."""
     profile = evidence.get("profile") or {}
     compact = {
@@ -259,7 +259,6 @@ def _fingerprint(evidence: dict, language: str = "English") -> str:
         "marks": [{k: r.get(k) for k in ("subject", "exam", "marks", "total")} for r in evidence.get("school_marks", [])],
         "events": [{k: r.get(k) for k in ("type", "subject", "chapter", "detail")} for r in evidence.get("learning_events", [])],
     }
-    compact["output_language"] = language
     raw = json.dumps(compact, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -290,7 +289,7 @@ def _groq_json(system: str, prompt: str, max_tokens: int = 6500) -> dict:
     return result
 
 
-def _generate_pathways(evidence: dict, language: str = "English") -> dict:
+def _generate_pathways(evidence: dict) -> dict:
     summary = _academic_summary(evidence)
     anonymized = {
         "grade": evidence.get("grade"), "academic_summary": summary,
@@ -301,7 +300,7 @@ def _generate_pathways(evidence: dict, language: str = "English") -> dict:
         "optional_goals": _safe_text((evidence.get("profile") or {}).get("goals"), 400),
         "available_universes": [{"title": x["title"], "field": x["field"]} for x in UNIVERSES],
     }
-    system = f"""You are FUTUREVERSE AI, an age-appropriate education exploration guide. Write every user-facing string value in {language}. Keep JSON keys exactly in English as specified. For Gujarati, use natural, easy-to-understand Gujarati; for Hindi, use clear, simple Hindi; for English, use clear English. Return valid JSON only. Create 4-6 diverse pathways selected from or adjacent to the supplied multiverse catalogue. Never decide the student's future or claim certainty. Treat marks and quiz scores as limited learning evidence, not proof of talent or aptitude. Do not infer IQ, personality, health, wealth or protected traits. Separate recorded facts from hypotheses. If interests are absent, state they are unknown. Never invent salary, admission cutoffs, scholarships, job guarantees, current openings or citations. Keep guidance suitable for a school student. JSON keys: intro, evidence_summary, missing_information (array), skill_exploration (array), action_plan (object with next_7_days, next_30_days, next_90_days arrays), pathways (array). Each pathway: key, title, field, fit_level (Exploration/Promising/Insufficient data), why_consider, evidence_used (array), confidence_note, overview, school_subject_links (array), skills_to_build (array), roadmap (array of objects with stage, suggested_timing, actions array, outcome), project_ideas (array), higher_education_routes (array), entrance_exams_to_research (array), future_scope (array), uncertainties (array), first_30_days (array)."""
+    system = """You are FUTUREVERSE AI, an age-appropriate education exploration guide. Return valid JSON only. Create 4-6 diverse pathways selected from or adjacent to the supplied multiverse catalogue. Never decide the student's future or claim certainty. Treat marks and quiz scores as limited learning evidence, not proof of talent or aptitude. Do not infer IQ, personality, health, wealth or protected traits. Separate recorded facts from hypotheses. If interests are absent, state they are unknown. Never invent salary, admission cutoffs, scholarships, job guarantees, current openings or citations. Keep guidance suitable for a school student. JSON keys: intro, evidence_summary, missing_information (array), skill_exploration (array), action_plan (object with next_7_days, next_30_days, next_90_days arrays), pathways (array). Each pathway: key, title, field, fit_level (Exploration/Promising/Insufficient data), why_consider, evidence_used (array), confidence_note, overview, school_subject_links (array), skills_to_build (array), roadmap (array of objects with stage, suggested_timing, actions array, outcome), project_ideas (array), higher_education_routes (array), entrance_exams_to_research (array), future_scope (array), uncertainties (array), first_30_days (array)."""
     prompt = "Create a careful future exploration report from this anonymized evidence. Do not overstate what it proves.\n\n" + json.dumps(anonymized, ensure_ascii=False, default=str)[:24000]
     result = _groq_json(system, prompt, 7500)
     paths = result.get("pathways")
@@ -436,12 +435,12 @@ def _scenario_fallback(first: dict, second: dict, evidence: dict) -> dict:
     }
 
 
-def _simulate_paths(first: dict, second: dict, evidence: dict, focus: str, language: str = "English") -> dict:
+def _simulate_paths(first: dict, second: dict, evidence: dict, focus: str) -> dict:
     fallback = _scenario_fallback(first, second, evidence)
     if Groq is None or not _secret("GROQ_API_KEY"):
         fallback["focus"] = focus
         return fallback
-    system = f"You are a careful future exploration simulator for a school student. Write every user-facing string value in {language}; keep JSON keys in English. For Gujarati, use natural, simple Gujarati; for Hindi, use simple Hindi; for English, use clear English. Return valid JSON only. Do not predict guaranteed outcomes, salaries, admission or success. Compare two educational exploration routes neutrally, include uncertainties and low-risk experiments. Use age-appropriate language."
+    system = "You are a careful future exploration simulator for a school student. Return valid JSON only. Do not predict guaranteed outcomes, salaries, admission or success. Compare two educational exploration routes neutrally, include uncertainties and low-risk experiments. Use age-appropriate language."
     prompt = "Compare these two possible exploration routes for a student. The scenario is hypothetical. Focus: " + focus + "\nEvidence summary: " + json.dumps(_academic_summary(evidence), ensure_ascii=False) + "\nRoute A: " + json.dumps(first, ensure_ascii=False) + "\nRoute B: " + json.dumps(second, ensure_ascii=False) + "\nReturn JSON keys: title, overview, path_a (name, what_you_would_explore, school_subjects array, starter_skills array, starter_project), path_b (same), shared_foundations (array), differences (array), questions_to_test (array), next_steps (array), evidence_note, uncertainties (array)."
     try:
         result = _groq_json(system, prompt, 2600)
@@ -454,14 +453,14 @@ def _simulate_paths(first: dict, second: dict, evidence: dict, focus: str, langu
         return fallback
 
 
-def _mentor_answer(question: str, evidence: dict, universe: dict | None, pathways: list[dict], history: list[dict], language: str = "English") -> str:
+def _mentor_answer(question: str, evidence: dict, universe: dict | None, pathways: list[dict], history: list[dict]) -> str:
     context = {
         "grade": evidence.get("grade"), "academic_summary": _academic_summary(evidence),
         "selected_universe": {k: universe.get(k) for k in ("title", "field", "overview", "subjects", "skills")} if universe else None,
         "pathways": [{"title": p.get("title"), "field": p.get("field"), "why_consider": p.get("why_consider")} for p in pathways[:4]],
     }
     if Groq is not None and _secret("GROQ_API_KEY"):
-        system = f"You are FUTUREVERSE AI Mentor. Respond only in {language}. For Gujarati, use natural, simple Gujarati; for Hindi, use simple Hindi; for English, use clear English. You are a friendly and careful education exploration guide for a school student. Explain in clear language. Do not label intelligence or personality. Never guarantee careers, salary, admission or scholarships. Do not ask for sensitive personal information. For changing eligibility, dates, fees and admissions, direct the student to official sources and a teacher/guardian."
+        system = "You are FUTUREVERSE AI Mentor, a friendly and careful education exploration guide for a school student. Explain in clear language. Do not label intelligence or personality. Never guarantee careers, salary, admission or scholarships. Do not ask for sensitive personal information. For changing eligibility, dates, fees and admissions, direct the student to official sources and a teacher/guardian."
         messages = [{"role": "system", "content": system + "\nCONTEXT: " + json.dumps(context, ensure_ascii=False, default=str)[:10000]}]
         for item in history[-8:]:
             if item.get("role") in ("user", "assistant"):
@@ -474,16 +473,6 @@ def _mentor_answer(question: str, evidence: dict, universe: dict | None, pathway
         answer = (response.choices[0].message.content or "").strip()
         if answer:
             return answer
-    if language == "ગુજરાતી":
-        return ("હું તમને આ વિષયને પગલું-દર-પગલું સમજવામાં મદદ કરી શકું છું. પહેલા એક નાની પ્રવૃત્તિ પસંદ કરો, "
-                "તે અજમાવો અને શું શીખ્યા તે નોંધો. તમારા શાળાના વિષયોને મજબૂત આધાર બનાવો. "
-                "કોર્સ અને પ્રવેશની નવીનતમ માહિતી સત્તાવાર સંસ્થાઓ પાસેથી ચકાસો. તમારો પ્રશ્ન: "
-                + _safe_text(question, 500))
-    if language == "हिन्दी":
-        return ("मैं इस विषय को चरण-दर-चरण समझने में आपकी मदद कर सकता हूँ। पहले एक छोटी गतिविधि चुनें, "
-                "उसे आज़माएँ और आपने क्या सीखा, उसे लिखें। स्कूल के विषयों को मजबूत आधार बनाएँ। "
-                "कोर्स और प्रवेश की नवीनतम जानकारी आधिकारिक संस्थानों से जाँचें। आपका प्रश्न: "
-                + _safe_text(question, 500))
     return ("I can help you explore this step by step. Start by choosing one small activity, "
             "try it, and note what you learned. Use your school subjects as foundations, "
             "and verify current course or admission details with official institutions. "
@@ -613,7 +602,7 @@ def _render_simulator(st, client: Any, student_id: int, evidence: dict, scenario
         st.info("Choose two different universes to compare.")
     elif st.button("Run Future Simulation", type="primary", key="fv_run_sim", use_container_width=True):
         with st.spinner("Comparing both exploration routes..."):
-            result = _simulate_paths(first, second, evidence, focus, st.session_state.get("fv_language", "English"))
+            result = _simulate_paths(first, second, evidence, focus)
             try:
                 _save_scenario(client, student_id, first["key"], second["key"], result)
                 st.session_state["fv_last_scenario"] = result
@@ -776,7 +765,7 @@ def _render_mentor(st, client: Any, student_id: int, evidence: dict, universe: d
     if st.button("Ask Future Mentor", type="primary", key="fv_mentor_ask", disabled=not bool(question.strip())):
         with st.spinner("Preparing your guidance..."):
             try:
-                answer = _mentor_answer(question, evidence, universe, pathways, history, st.session_state.get("fv_language", "English"))
+                answer = _mentor_answer(question, evidence, universe, pathways, history)
                 _save_global_chat(client, student_id, question, answer)
                 st.session_state["fv_mentor_last_answer"] = answer
                 st.rerun()
@@ -883,7 +872,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
     try:
         evidence = _load_student_evidence(supabase_client, user)
         profile = evidence.get("profile") or {}
-        fingerprint = _fingerprint(evidence, st.session_state.get("fv_language", profile.get("preferred_language") or "English"))
+        fingerprint = _fingerprint(evidence)
         pathways = _active_pathways(supabase_client, student_id)
         history = _history(supabase_client, student_id)
         choices = _load_choices(supabase_client, student_id)
@@ -894,23 +883,6 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
         st.error(f"FUTUREVERSE database error: {type(exc).__name__}: {str(exc)[:450]}")
         st.info("Run the supplied FUTUREVERSE SQL migration in Supabase, then reload the app.")
         return
-
-    # Global language selector. The choice is stored in the student's FUTUREVERSE profile.
-    language_options = ["English", "ગુજરાતી", "हिन्दी"]
-    saved_language = profile.get("preferred_language") or "English"
-    if saved_language not in language_options:
-        saved_language = "English"
-    if "fv_language" not in st.session_state:
-        st.session_state["fv_language"] = saved_language
-    st.selectbox("🌐 Language / ભાષા / भाषा", language_options, key="fv_language",
-                 help="Choose the language for AI-generated guidance and reports.")
-    if st.session_state.get("fv_last_saved_language") != st.session_state["fv_language"]:
-        try:
-            _save_preferences(supabase_client, student_id, profile.get("interests") or [],
-                              st.session_state["fv_language"], profile.get("goals") or "")
-            st.session_state["fv_last_saved_language"] = st.session_state["fv_language"]
-        except Exception as exc:
-            st.warning(f"Language could not be saved to your profile: {type(exc).__name__}")
 
     summary = _academic_summary(evidence)
     explored_count = len(choices)
@@ -926,13 +898,16 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
         old_interests = profile.get("interests") or []
         if not isinstance(old_interests, list):
             old_interests = []
+        langs = ["English", "ગુજરાતી", "हिन्दी"]
+        old_lang = profile.get("preferred_language") or "English"
         with st.form("fv_optional_preferences_form"):
             selected_interests = st.multiselect("Fields you may want to explore", interest_options, default=[x for x in old_interests if x in interest_options])
+            language = st.selectbox("Preferred guidance language", langs, index=langs.index(old_lang) if old_lang in langs else 0)
             goals = st.text_area("Optional learning goals", value=profile.get("goals") or "", max_chars=500)
             save_preferences = st.form_submit_button("Save preferences")
         if save_preferences:
             try:
-                _save_preferences(supabase_client, student_id, selected_interests, st.session_state.get("fv_language", "English"), goals)
+                _save_preferences(supabase_client, student_id, selected_interests, language, goals)
                 st.success("Preferences saved.")
                 st.rerun()
             except Exception as exc:
@@ -951,7 +926,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
         st.session_state[auto_attempt_key] = fingerprint
         with st.spinner("FUTUREVERSE is analysing your available learning evidence..."):
             try:
-                report = _generate_pathways(evidence, st.session_state.get("fv_language", "English"))
+                report = _generate_pathways(evidence)
                 _save_generation(supabase_client, student_id, fingerprint, report)
                 st.success("Your Multiverse pathways have been updated from your learning records.")
                 st.rerun()
@@ -969,7 +944,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
         if st.button("Refresh AI pathways now", key="fv_manual_refresh"):
             with st.spinner("Generating an updated exploration report..."):
                 try:
-                    refreshed = _generate_pathways(evidence, st.session_state.get("fv_language", "English"))
+                    refreshed = _generate_pathways(evidence)
                     _save_generation(supabase_client, student_id, fingerprint, refreshed)
                     st.success("Your AI pathways have been refreshed.")
                     st.rerun()
@@ -981,12 +956,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
     mentor_universe_title = st.session_state.get("fv_universe_pick")
     mentor_universe = next((u for u in UNIVERSES if f"{u['title']} — {u['tagline']}" == mentor_universe_title), UNIVERSES[0])
 
-    ui_labels = {
-        "English": ["🌌 Multiverse Explorer", "🔀 Future Simulator", "🧠 Intelligence", "🎯 Missions", "🛠️ Innovation Lab", "🌐 Opportunities", "🤖 AI Mentor", "🗓️ Timeline"],
-        "ગુજરાતી": ["🌌 મલ્ટિવર્સ એક્સપ્લોરર", "🔀 ભવિષ્ય સિમ્યુલેટર", "🧠 વિદ્યાર્થી વિશ્લેષણ", "🎯 મિશન્સ", "🛠️ ઇનોવેશન લેબ", "🌐 તકો", "🤖 AI માર્ગદર્શક", "🗓️ સમયરેખા"],
-        "हिन्दी": ["🌌 मल्टीवर्स एक्सप्लोरर", "🔀 भविष्य सिम्युलेटर", "🧠 विद्यार्थी विश्लेषण", "🎯 मिशन", "🛠️ इनोवेशन लैब", "🌐 अवसर", "🤖 AI मेंटर", "🗓️ टाइमलाइन"],
-    }
-    tabs = st.tabs(ui_labels.get(st.session_state.get("fv_language", "English"), ui_labels["English"]))
+    tabs = st.tabs(["🌌 Multiverse Explorer", "🔀 Future Simulator", "🧠 Intelligence", "🎯 Missions", "🛠️ Innovation Lab", "🌐 Opportunities", "🤖 AI Mentor", "🗓️ Timeline"])
     with tabs[0]:
         _render_explorer(st, supabase_client, student_id, choices, pathways)
     with tabs[1]:
