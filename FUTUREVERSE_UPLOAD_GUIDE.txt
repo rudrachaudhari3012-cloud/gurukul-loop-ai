@@ -1,0 +1,56 @@
+FUTUREVERSE AI — MULTIVERSE EDITION
+Upload package contents:
+- futureverse_ai.py                      Replace the existing module in your project.
+- futureverse_multiverse_migration.sql   Run once in Supabase SQL Editor.
+
+APP.PY
+The app.py supplied earlier already imports render_futureverse_ai, adds the
+FUTUREVERSE AI student navigation item, and calls render_futureverse_ai(st,
+user, SUPABASE). Do not replace app.py for this upgrade. Keep that supplied
+app.py version in your repository.
+
+FEATURES INCLUDED
+1. Multiverse Explorer with 8 built-in exploration universes.
+2. Save explored universes to the student's Supabase account.
+3. Future Path Simulator comparing two universes, with Groq AI when configured
+   and a built-in fallback comparison when Groq is unavailable.
+4. Student Intelligence from that student's quiz, school marks and learning
+   activity records.
+5. Mission Control with completion tracking and XP.
+6. Innovation Lab with saved project ideas.
+7. Optional official-domain opportunity search using Tavily.
+8. AI Future Mentor with chat history; built-in fallback if Groq is unavailable.
+9. Future Timeline using the AI report when available, otherwise a starter plan.
+10. Automatic evidence-based pathway report generation and report history.
+
+STREAMLIT SECRETS
+Keep the existing Supabase and Gemini settings. Add/confirm:
+SUPABASE_URL = "your-existing-supabase-url"
+SUPABASE_SERVICE_ROLE_KEY = "your-existing-service-role-key"
+GROQ_API_KEY = "your-groq-api-key"
+GROQ_MODEL = "openai/gpt-oss-120b"
+TAVILY_API_KEY = "your-tavily-api-key"  # Optional; only for live opportunity search.
+
+DEPENDENCIES
+Add this line to the existing requirements.txt if it is not already present:
+groq>=0.11.0
+Do not replace your whole requirements.txt with this single line.
+
+DEPLOYMENT ORDER
+1. Make a backup/commit of your current GitHub project.
+2. Replace only futureverse_ai.py with the supplied file.
+3. Keep your existing app.py and all other Python modules unchanged.
+4. Open Supabase Dashboard > SQL Editor.
+5. Run futureverse_multiverse_migration.sql once.
+6. In Streamlit Cloud, confirm GROQ_API_KEY and GROQ_MODEL are configured.
+   TAVILY_API_KEY is optional.
+7. Commit and push the updated files to GitHub.
+8. Wait for Streamlit Cloud to redeploy, then log in as a Student.
+9. Open FUTUREVERSE AI and test each tab: Explorer, Simulator, Intelligence,
+   Missions, Innovation Lab, Opportunities, AI Mentor and Timeline.
+
+IMPORTANT TESTING NOTE
+The Python files are syntax-checked locally. Live Supabase, Groq and Tavily
+requests cannot be verified without your project's credentials and deployed
+schema. The SQL migration is designed to be idempotent and preserve existing
+FUTUREVERSE rows, but run it on a backup/production database carefully.
