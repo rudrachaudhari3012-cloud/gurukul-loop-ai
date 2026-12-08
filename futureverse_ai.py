@@ -292,7 +292,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any):
         profile_row = (supabase_client.table("futureverse_profiles").select("*").eq("student_id", student_id).limit(1).execute().data or [])
         profile = profile_row[0] if profile_row else {}
         pathways = _active_pathways(supabase_client, student_id)
-        except Exception as exc:
+    except Exception as exc:
         st.error(
             f"FUTUREVERSE Database Error: {type(exc).__name__}: {str(exc)[:700]}"
         )
