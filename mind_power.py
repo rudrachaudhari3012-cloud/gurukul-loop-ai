@@ -653,11 +653,13 @@ def render_mind_power(user: dict, supabase_client=None):
       -webkit-text-fill-color: transparent !important;
       animation: neuroverseTextFlow 7s ease-in-out infinite !important;
     }
-    /* Keep supporting copy high-contrast and easy to read. */
+    /* User-selected black supporting copy. A soft light halo helps it remain
+       distinguishable against the existing dark NEUROVERSE surfaces. */
     .stApp .mp-shell p, .stApp .mp-game-head p, .stApp .mp-card p,
     .stApp [data-testid="stCaptionContainer"] {
-      color: #F1EAFB !important;
-      -webkit-text-fill-color: #F1EAFB !important;
+      color: #000000 !important;
+      -webkit-text-fill-color: #000000 !important;
+      text-shadow: 0 0 2px #ffffff, 0 0 5px #ffffffcc !important;
     }
     .stApp [data-testid="stMetricValue"] {
       background-image: linear-gradient(90deg,#00e5ff,#a855f7,#ff4fd8,#00e5ff) !important;
