@@ -789,6 +789,15 @@ def render_mind_power(user: dict, supabase_client=None):
       background:none !important; animation:none !important; text-shadow:none !important;
     }
     .stProgress > div > div { background:#536fc0 !important; }
+    /* White text for the Level progress label, kept readable on a sapphire pill. */
+    .stProgress label, .stProgress p,
+    [data-testid="stProgress"] label,
+    [data-testid="stProgress"] [data-testid="stMarkdownContainer"] p {
+      color:#ffffff !important; -webkit-text-fill-color:#ffffff !important;
+      background:#263f83 !important; border-radius:7px !important;
+      padding:3px 9px !important; display:inline-block !important;
+      text-shadow:none !important;
+    }
     hr { border-color:#e0e6f4 !important; }
     </style>
     """, unsafe_allow_html=True)
