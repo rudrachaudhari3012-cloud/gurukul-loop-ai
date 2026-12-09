@@ -1,711 +1,669 @@
-# MIND POWER GAMING
-# Run: pip install streamlit numpy
-# Then: streamlit run mind_power.py
+"""AB SCHOOL LOOP AI — Mind Power 2.0
+Drop-in Streamlit module. Entry point: render_mind_power(user, supabase_client).
+XP is awarded only by the Supabase RPC; the browser/UI never submits an XP value.
+"""
+from __future__ import annotations
 
-import streamlit as st
-import hashlib
-import secrets
+import base64
+import json
 import random
 import time
-import json
-import csv
-import io
-from datetime import datetime
-import numpy as np
+import uuid
+from datetime import datetime, timezone
+from typing import Any
 
+import streamlit as st
 
-
-GAMES = ["WORD MEMORY GAME", "COLOUR STRATEGY GAME", "3D BRAIN ROTATOR", "DETECTIVE MIND", "MATH NINJA"]
-_SUPABASE = None
-_ACTIVE_USER = None
-
-def _current_username():
-    return str((_ACTIVE_USER or {}).get("username", "")).strip().lower()
-
-def save_result(game, score, correct, total, level, details=None):
-    if _SUPABASE is None:
-        raise RuntimeError("Supabase is not connected. Mind Power results cannot be saved locally.")
-    accuracy = round((correct / total) * 100, 1) if total else 0.0
-    user = _ACTIVE_USER or {}
-    payload = {
-        "student_id": str(user.get("id", "")),
-        "username": _current_username(),
-        "full_name": str(user.get("full_name", "")),
-        "game": str(game), "score": int(score), "correct": int(correct),
-        "total": int(total), "accuracy": accuracy,
-        "level_reached": int(level), "details": details or {},
-        "played_at": datetime.now().isoformat(timespec="seconds"),
-    }
-    try:
-        _SUPABASE.table("mind_power_results").insert(payload).execute()
-    except Exception as exc:
-        st.error("Mind Power result cloud save failed. Please retry; no local fallback is used.")
-        raise RuntimeError("Supabase could not save the Mind Power result.") from exc
-    return accuracy
-
-def get_results(username):
-    if _SUPABASE is None:
-        raise RuntimeError("Supabase is not connected. Mind Power reports require cloud storage.")
-    response = (_SUPABASE.table("mind_power_results").select("*")
-                .eq("username", str(username).strip().lower())
-                .order("played_at", desc=True).limit(2000).execute())
-    return response.data or []
-
-# ------------------------- PAGE STYLE -------------------------
-
-# Visual styling uses native Streamlit components only (no HTML/CSS/JavaScript).
-
-# ------------------------- COMMON HELPERS -------------------------
-
-def header():
-    st.markdown("# 🧠 MIND POWER GAMING")
-    st.caption("TRAIN YOUR BRAIN • IMPROVE YOUR MEMORY • CHALLENGE YOURSELF")
-
-def record_and_finish(game, score, correct, total, level, details=None):
-    saved_key = "saved_" + game
-    if not st.session_state.get(saved_key, False):
-        accuracy = save_result(game, score, correct, total, level, details)
-        st.session_state[saved_key] = True
-    else:
-        accuracy = round((correct / total) * 100, 1) if total else 0.0
-    st.success(f"Game completed! Your accuracy: {accuracy}%")
-    st.metric("Your score", score)
-    st.info("તમારો પરિણામ તમારા Student Report માં સાચવવામાં આવ્યો છે.")
-    if st.button("🏠 Back to Mind Power Dashboard", key=f"back_{game}"):
-        reset_game_states()
-        st.session_state["mind_power_view"] = "dashboard"
-        st.rerun()
-
-def reset_game_states():
-    for key in list(st.session_state.keys()):
-        if key.startswith(("wm_", "cs_", "br_", "dm_", "mn_", "saved_")):
-            del st.session_state[key]
-
-def option_grid(options, key_prefix, columns=2):
-    cols = st.columns(columns)
-    chosen = None
-    for i, option in enumerate(options):
-        with cols[i % columns]:
-            if st.button(str(option), key=f"{key_prefix}_{i}"):
-                chosen = i
-    return chosen
-
-# ------------------------- WORD MEMORY GAME -------------------------
-
-WORD_BANK = [
-    "APPLE","RIVER","PLANET","WINDOW","GUITAR","ORANGE","MIRROR","BRIDGE",
-    "FLOWER","ROCKET","CASTLE","POCKET","CANDLE","FOREST","LADDER","BOTTLE",
-    "MARKET","SILVER","TIGER","CLOUD","ANCHOR","CAMERA","PUZZLE","LANTERN",
-    "ISLAND","COMPASS","THUNDER","DIAMOND","JOURNEY","LIBRARY","ELEPHANT",
-    "MOUNTAIN","KEYBOARD","WATERFALL","NOTEBOOK","BUTTERFLY"
-]
-
-def word_memory_game():
-    st.subheader("🧠 WORD MEMORY GAME")
-    st.write("શબ્દો 10 સેકન્ડ યાદ રાખો. પછી તે ગાયબ થશે. શબ્દો એ જ ક્રમમાં લખો.")
-    if "wm_level" not in st.session_state:
-        st.session_state.wm_level = 1
-        st.session_state.wm_score = 0
-        st.session_state.wm_correct = 0
-        st.session_state.wm_total = 0
-        st.session_state.wm_phase = "ready"
-
-    level = st.session_state.wm_level
-    count = min(5 + (level - 1), 12)
-    st.progress(min((level-1)/15, 1.0), text=f"Level {level} • યાદ રાખવાના શબ્દો: {count}")
-    st.metric("Score", st.session_state.wm_score)
-
-    if st.session_state.wm_phase == "ready":
-        st.info(f"Level {level}: {count} શબ્દો 10 સેકન્ડ માટે બતાવવામાં આવશે.")
-        if st.button("▶️ Start Memory Test", key="wm_start"):
-            st.session_state.wm_words = random.sample(WORD_BANK, count)
-            st.session_state.wm_phase = "show"
-            st.rerun()
-
-    elif st.session_state.wm_phase == "show":
-        st.markdown("### યાદ રાખો!")
-        st.markdown(" • ".join(f"**{w}**" for w in st.session_state.wm_words))
-        timer = st.empty()
-        for remaining in range(10, 0, -1):
-            timer.warning(f"⏳ {remaining} seconds remaining")
-            time.sleep(1)
-        timer.empty()
-        st.session_state.wm_phase = "answer"
-        st.rerun()
-
-    elif st.session_state.wm_phase == "answer":
-        st.success("શબ્દો ગાયબ થઈ ગયા છે. હવે એ જ ક્રમમાં લખો.")
-        with st.form("wm_answer_form"):
-            answers = []
-            cols = st.columns(2)
-            for i in range(len(st.session_state.wm_words)):
-                with cols[i % 2]:
-                    answers.append(st.text_input(f"Word {i+1}", key=f"wm_input_{level}_{i}").strip().upper())
-            submitted = st.form_submit_button("Submit Answers")
-        if submitted:
-            target = st.session_state.wm_words
-            correct_positions = sum(1 for a, b in zip(answers, target) if a == b)
-            perfect = correct_positions == len(target)
-            st.session_state.wm_total += len(target)
-            st.session_state.wm_correct += correct_positions
-            gained = correct_positions * 5
-            st.session_state.wm_score += gained
-            st.session_state.wm_last = (correct_positions, len(target), gained, perfect)
-            st.session_state.wm_phase = "result"
-            st.rerun()
-
-    elif st.session_state.wm_phase == "result":
-        c, t, gained, perfect = st.session_state.wm_last
-        st.metric("Correct positions", f"{c}/{t}")
-        st.write(f"આ રાઉન્ડના પોઈન્ટ: **{gained}**")
-        if perfect:
-            st.success("Excellent! સંપૂર્ણ ક્રમ સાચો છે.")
-        else:
-            st.info("સાચો ક્રમ: " + " → ".join(st.session_state.wm_words))
-        a, b = st.columns(2)
-        with a:
-            if st.button("➡️ Next Level", key="wm_next"):
-                st.session_state.wm_level += 1
-                st.session_state.wm_phase = "ready"
-                st.rerun()
-        with b:
-            if st.button("🏁 Finish & Save", key="wm_finish"):
-                record_and_finish("WORD MEMORY GAME", st.session_state.wm_score,
-                                  st.session_state.wm_correct, st.session_state.wm_total,
-                                  st.session_state.wm_level)
-
-# ------------------------- COLOUR STRATEGY GAME -------------------------
-
-COLOR_MAP = {
-    "RED": "#ff3333", "BLUE": "#258cff", "GREEN": "#20d878",
-    "YELLOW": "#ffe34d", "PURPLE": "#bd68ff", "ORANGE": "#ff982e"
+# ------------------------------ CONFIG --------------------------------------
+LANGS = ["ગુજરાતી", "English", "हिन्दी"]
+LANG_CODE = {"ગુજરાતી": "gu", "English": "en", "हिन्दी": "hi"}
+TEXT = {
+    "gu": {
+        "tagline": "રમો. વિચારો. યાદ રાખો. શીખતા રહો.", "start": "ગેમ શરૂ કરો", "games": "બ્રેઇન ગેમ્સ",
+        "report": "મારો રિપોર્ટ", "home": "મુખ્ય પેજ", "xp": "કુલ XP", "level": "લેવલ",
+        "daily": "આજની પ્રેક્ટિસ", "play": "રમો", "submit": "જવાબ સબમિટ કરો", "next": "આગળનો પ્રશ્ન",
+        "finish": "ગેમ પૂર્ણ કરો", "back": "ગેમ્સ પર પાછા જાઓ", "correct": "સાચા જવાબ", "accuracy": "ચોકસાઈ",
+        "time": "બાકી સમય", "remember": "આ શબ્દો યાદ રાખો — ક્રમ પણ યાદ રાખવો.",
+        "sequence": "શબ્દો એ જ ક્રમમાં લખો", "colour": "શબ્દ કયા રંગમાં લખાયો છે? શબ્દનો અર્થ અવગણો.",
+        "observe": "ચિત્ર ધ્યાનથી જુઓ. 20 સેકન્ડ પછી તે છુપાશે.", "questions": "ચિત્ર પરથી પ્રશ્નો",
+        "no_data": "હજુ કોઈ ગેમ રમાઈ નથી. એક ગેમથી શરૂઆત કરો.", "ai_report": "AI અભ્યાસ સૂચનો",
+        "report_note": "આ રિપોર્ટ ગેમમાં દેખાયેલા પ્રદર્શનનું વિશ્લેષણ છે; IQ અથવા તબીબી નિદાન નથી.",
+        "xp_note": "XP દરેક પૂર્ણ થયેલી ગેમ પછી સિસ્ટમ આપમેળે ગણશે. વિદ્યાર્થી તેને બદલી શકતો નથી.",
+        "choose": "વિકલ્પ પસંદ કરો", "start_round": "રાઉન્ડ શરૂ કરો", "new_round": "નવો રાઉન્ડ",
+        "done": "રાઉન્ડ પૂર્ણ!", "points": "આ રાઉન્ડના પોઇન્ટ", "strength": "સારી પ્રગતિ", "practice": "વધુ પ્રેક્ટિસ માટે",
+    },
+    "en": {
+        "tagline": "Play. Think. Remember. Keep learning.", "start": "Start game", "games": "Brain games",
+        "report": "My report", "home": "Home", "xp": "Total XP", "level": "Level",
+        "daily": "Today's practice", "play": "Play", "submit": "Submit answers", "next": "Next question",
+        "finish": "Finish game", "back": "Back to games", "correct": "Correct answers", "accuracy": "Accuracy",
+        "time": "Time left", "remember": "Memorise these words — remember their order too.",
+        "sequence": "Enter the words in the same order", "colour": "Which colour is the word printed in? Ignore the word's meaning.",
+        "observe": "Study the picture carefully. It will be hidden after 20 seconds.", "questions": "Picture questions",
+        "no_data": "No games played yet. Start with any game.", "ai_report": "AI practice suggestions",
+        "report_note": "This report analyses in-game performance; it is not an IQ test or medical diagnosis.",
+        "xp_note": "XP is calculated automatically by the system after each completed game. Students cannot edit it.",
+        "choose": "Choose an option", "start_round": "Start round", "new_round": "New round",
+        "done": "Round complete!", "points": "Points earned this round", "strength": "Showing progress",
+        "practice": "Practice suggestion",
+    },
+    "hi": {
+        "tagline": "खेलें। सोचें। याद रखें। सीखते रहें।", "start": "गेम शुरू करें", "games": "ब्रेन गेम्स",
+        "report": "मेरी रिपोर्ट", "home": "मुख्य पेज", "xp": "कुल XP", "level": "लेवल",
+        "daily": "आज का अभ्यास", "play": "खेलें", "submit": "जवाब जमा करें", "next": "अगला प्रश्न",
+        "finish": "गेम पूरा करें", "back": "गेम्स पर वापस जाएँ", "correct": "सही जवाब", "accuracy": "सटीकता",
+        "time": "बाकी समय", "remember": "इन शब्दों को याद रखें — उनका क्रम भी याद रखें।",
+        "sequence": "शब्दों को उसी क्रम में लिखें", "colour": "शब्द किस रंग में लिखा है? उसके अर्थ को अनदेखा करें।",
+        "observe": "चित्र को ध्यान से देखें। 20 सेकंड बाद यह छिप जाएगा।", "questions": "चित्र पर आधारित प्रश्न",
+        "no_data": "अभी कोई गेम नहीं खेला गया। किसी भी गेम से शुरुआत करें।", "ai_report": "AI अभ्यास सुझाव",
+        "report_note": "यह रिपोर्ट गेम के प्रदर्शन का विश्लेषण है; यह IQ टेस्ट या चिकित्सा निदान नहीं है।",
+        "xp_note": "हर गेम के बाद XP सिस्टम अपने आप गणना करेगा। विद्यार्थी इसे बदल नहीं सकते।",
+        "choose": "एक विकल्प चुनें", "start_round": "राउंड शुरू करें", "new_round": "नया राउंड",
+        "done": "राउंड पूरा हुआ!", "points": "इस राउंड के अंक", "strength": "अच्छी प्रगति", "practice": "अभ्यास सुझाव",
+    },
 }
 
-def colour_game():
-    st.subheader("🎨 COLOUR STRATEGY GAME")
-    st.write("શબ્દ શું કહે છે તે નહીં, પરંતુ શબ્દ કયા રંગમાં લખાયેલો છે તે પસંદ કરો.")
-    if "cs_started" not in st.session_state:
-        st.session_state.cs_started = False
-        st.session_state.cs_q = 0
-        st.session_state.cs_score = 0
-        st.session_state.cs_correct = 0
-        st.session_state.cs_answers = []
-        st.session_state.cs_end = False
-        st.session_state.cs_current = None
-
-    if not st.session_state.cs_started:
-        st.info("કુલ 10 પ્રશ્નો • કુલ સમય 20 સેકન્ડ • દરેક સાચા જવાબના 10 પોઈન્ટ.")
-        if st.button("▶️ Start Colour Quiz", key="cs_start"):
-            st.session_state.cs_started = True
-            st.session_state.cs_deadline = time.time() + 20
-            st.session_state.cs_q = 0
-            st.session_state.cs_score = 0
-            st.session_state.cs_correct = 0
-            st.session_state.cs_answers = []
-            st.session_state.cs_end = False
-            st.session_state.cs_current = None
-            st.rerun()
-        return
-
-    # A one-second fragment refreshes the visible countdown without requiring
-    # the student to click another answer. Available in Streamlit >= 1.40.
-    @st.fragment(run_every="1s")
-    def _live_colour_round():
-        remaining = max(0, int(st.session_state.cs_deadline - time.time()))
-        st.progress(min(st.session_state.cs_q / 10, 1.0),
-                    text=f"Question {min(st.session_state.cs_q + 1, 10)} of 10")
-        tcol, scol = st.columns(2)
-        tcol.metric("⏱️ Time remaining", f"{remaining} sec")
-        scol.metric("Score", st.session_state.cs_score)
-
-        if remaining <= 0 or st.session_state.cs_q >= 10:
-            st.session_state.cs_end = True
-
-        if st.session_state.cs_end:
-            st.success("Colour Strategy Quiz પૂર્ણ થયું!")
-            record_and_finish("COLOUR STRATEGY GAME", st.session_state.cs_score,
-                              st.session_state.cs_correct, 10, 1,
-                              {"answers": st.session_state.cs_answers})
-            return
-
-        if st.session_state.cs_current is None:
-            word = random.choice(list(COLOR_MAP.keys()))
-            ink = random.choice(list(COLOR_MAP.keys()))
-            while ink == word:
-                ink = random.choice(list(COLOR_MAP.keys()))
-            st.session_state.cs_current = (word, ink)
-
-        word, ink = st.session_state.cs_current
-        st.markdown("### આ શબ્દ કયા રંગમાં લખાયો છે?")
-        colour_names = {"RED":"red", "BLUE":"blue", "GREEN":"green", "YELLOW":"orange", "PURPLE":"violet", "ORANGE":"orange"}
-        st.markdown(f"# :{colour_names[ink]}[{word}]")
-        st.write("લખાણના રંગનો જવાબ પસંદ કરો:")
-        choice = option_grid(list(COLOR_MAP.keys()), f"cs_{st.session_state.cs_q}", 3)
-        if choice is not None:
-            # Ignore a click that arrives after the deadline.
-            if time.time() <= st.session_state.cs_deadline:
-                selected = list(COLOR_MAP.keys())[choice]
-                is_correct = selected == ink
-                if is_correct:
-                    st.session_state.cs_score += 10
-                    st.session_state.cs_correct += 1
-                st.session_state.cs_answers.append({"question": word, "ink": ink,
-                                                     "selected": selected, "correct": is_correct})
-                st.session_state.cs_q += 1
-                st.session_state.cs_current = None
-                if st.session_state.cs_q >= 10 or time.time() >= st.session_state.cs_deadline:
-                    st.session_state.cs_end = True
-            else:
-                st.session_state.cs_end = True
-            st.rerun()
-
-    _live_colour_round()
-
-# ------------------------- 3D BRAIN ROTATOR -------------------------
-
-SHAPES = [
-    np.array([[1,0,0],[1,1,1],[0,0,1]]),
-    np.array([[1,1,0],[0,1,0],[0,1,1]]),
-    np.array([[1,0,1],[1,1,1],[0,1,0]]),
-    np.array([[1,1,1],[1,0,0],[1,1,0]]),
-    np.array([[0,1,0],[1,1,1],[1,0,1]]),
-    np.array([[1,0,0],[1,1,0],[1,1,1]]),
-    np.array([[1,1,0],[1,0,1],[0,1,1]]),
-    np.array([[0,1,1],[1,1,0],[1,0,0]])
+GAMES = [
+    ("memory_flash", "Memory Flash", "🧠", "Memory & sequence recall", "યાદશક્તિ અને ક્રમ", "记忆"),
+    ("color_confusion", "Color Confusion", "🎨", "Attention & inhibition", "ધ્યાન અને નિયંત્રણ", "ध्यान"),
+    ("maths_ninja", "Maths Ninja", "🥷", "Mathematical reasoning", "ગાણિતિક વિચારશક્તિ", "गणितीय सोच"),
+    ("knowledge_storm", "Knowledge Storm", "🌍", "General knowledge", "સામાન્ય જ્ઞાન", "सामान्य ज्ञान"),
+    ("brain_builder", "Brain Builder", "🧩", "Logic & pattern reasoning", "તર્ક અને પેટર્ન", "तर्क"),
+    ("picture_detective", "Picture Detective", "🔎", "Visual observation", "ચિત્ર અવલોકન", "अवलोकन"),
 ]
 
-def rotate_matrix(matrix, angle):
-    return np.rot90(matrix, k=-(angle // 90))
+WORDS = {
+    "en": ["APPLE", "RIVER", "PLANET", "GUITAR", "MIRROR", "BRIDGE", "FLOWER", "ROCKET", "CASTLE", "FOREST", "CAMERA", "ISLAND", "COMPASS", "DIAMOND", "LIBRARY", "BUTTERFLY", "LANTERN", "MOUNTAIN", "NOTEBOOK", "WATERFALL"],
+    "gu": ["કમળ", "નદી", "તારો", "પુસ્તક", "પર્વત", "વરસાદ", "ચંદ્ર", "દીવો", "વૃક્ષ", "સૂરજ", "સમુદ્ર", "પતંગ", "ઘડિયાળ", "બગીચો", "વાદળ", "મોર", "ચાવી", "કિલ્લો", "સફર", "કાચ"],
+    "hi": ["कमल", "नदी", "तारा", "पुस्तक", "पहाड़", "बारिश", "चाँद", "दीपक", "पेड़", "सूरज", "समुद्र", "पतंग", "घड़ी", "बगीचा", "बादल", "मोर", "चाबी", "किला", "सफ़र", "आईना"],
+}
+COLORS = {
+    "RED": ("#F04452", "લાલ", "लाल"), "BLUE": ("#318BFF", "વાદળી", "नीला"),
+    "GREEN": ("#19B879", "લીલો", "हरा"), "YELLOW": ("#F2C94C", "પીળો", "पीला"),
+    "PURPLE": ("#A66BFF", "જાંબલી", "बैंगनी"), "ORANGE": ("#FF9138", "નારંગી", "नारंगी"),
+}
 
-def draw_matrix(matrix, title):
-    st.markdown(f"**{title}**")
-    st.dataframe(matrix, hide_index=True, use_container_width=True)
-
-def brain_rotator():
-    st.subheader("🧊 3D BRAIN ROTATOR")
-    st.write("Reference pattern ને જુઓ અને યોગ્ય રીતે ફેરવાયેલો pattern પસંદ કરો.")
-    if "br_level" not in st.session_state:
-        st.session_state.br_level = 1
-        st.session_state.br_score = 0
-        st.session_state.br_correct = 0
-        st.session_state.br_total = 0
-        st.session_state.br_done = False
-
-    level = st.session_state.br_level
-    st.progress((level-1)/15, text=f"Level {level}/15")
-    st.metric("Score", st.session_state.br_score)
-
-    if level > 15:
-        record_and_finish("3D BRAIN ROTATOR", st.session_state.br_score,
-                          st.session_state.br_correct, st.session_state.br_total, 15)
-        return
-
-    if "br_puzzle" not in st.session_state:
-        base = random.choice(SHAPES).copy()
-        angles = [90, 180, 270]
-        target_angle = random.choice(angles)
-        correct_matrix = rotate_matrix(base, target_angle)
-        options = [correct_matrix.copy()]
-        while len(options) < 4:
-            candidate = rotate_matrix(base, random.choice([0,90,180,270]))
-            if not any(np.array_equal(candidate, old) for old in options):
-                options.append(candidate.copy())
-        # If symmetry reduces unique rotations, use flips as extra distractors.
-        while len(options) < 4:
-            candidate = np.fliplr(rotate_matrix(base, random.choice([0,90,180,270])))
-            if not any(np.array_equal(candidate, old) for old in options):
-                options.append(candidate.copy())
-        random.shuffle(options)
-        correct_index = next(i for i, m in enumerate(options) if np.array_equal(m, correct_matrix))
-        st.session_state.br_puzzle = {
-            "base": base, "angle": target_angle, "options": options,
-            "correct": correct_index
-        }
-
-    puzzle = st.session_state.br_puzzle
-    left, right = st.columns(2)
-    with left:
-        draw_matrix(puzzle["base"], "REFERENCE SHAPE")
-    with right:
-        st.info(f"કયો વિકલ્પ {puzzle['angle']}° clockwise rotation છે?")
-    cols = st.columns(4)
-    selected = None
-    for i, matrix in enumerate(puzzle["options"]):
-        with cols[i]:
-            st.markdown(f"**Option {chr(65+i)}**")
-            st.dataframe(matrix, hide_index=True, use_container_width=True)
-            if st.button(f"Choose {chr(65+i)}", key=f"br_choose_{level}_{i}"):
-                selected = i
-    if selected is not None:
-        st.session_state.br_total += 1
-        if selected == puzzle["correct"]:
-            st.session_state.br_correct += 1
-            st.session_state.br_score += 20
-            st.success("સાચો જવાબ! +20 points")
-        else:
-            st.error("ખોટો જવાબ. આગળના પ્રશ્નમાં ફરી પ્રયાસ કરો.")
-        st.session_state.br_puzzle = None
-        if level == 15:
-            st.session_state.br_level = 16
-        else:
-            st.session_state.br_level += 1
-        st.rerun()
-    if st.button("🔄 Restart Game", key="br_restart"):
-        for k in ["br_level","br_score","br_correct","br_total","br_puzzle"]:
-            st.session_state.pop(k, None)
-        st.rerun()
-
-# ------------------------- DETECTIVE MIND: 20 CASES -------------------------
-
-CASES = [
-("The Missing Trophy","The school trophy disappeared just before assembly. The trophy room was locked from inside. Three people were nearby.",
- ["The cleaner had a wet mop and was cleaning the corridor.","The coach said he was in the library, but the library register shows no entry.","A student had glitter on their hands; the trophy stand also had fresh glitter.","The window was dusty and had no fresh marks."],
- ["The cleaner","The coach","The student with glitter","A visitor"],2,"easy",
- "The glitter on the student's hands matches the fresh glitter on the trophy stand."),
-("The Silent Alarm","A shop alarm rang at midnight, but nothing was stolen. The owner found the back door open.",
- ["There was rain outside and the floor near the back door was completely dry.","The alarm battery was removed before the alarm rang.","A neighbour heard a delivery van at 11:50 PM.","The front shutter was still locked."],
- ["A real burglar","The owner staged it","A delivery driver accidentally triggered it","A power failure"],1,"easy",
- "The removed battery and dry floor suggest the alarm story was staged."),
-("The Broken Window","A classroom window broke during lunch. Four students gave statements.",
- ["A ball was found inside the room.","One student said the ball was outside all lunch.","Dust on the inside sill was undisturbed.","A football team was practising in the courtyard."],
- ["The football team","A student threw a ball from inside","A storm broke it","The cleaner"],0,"easy",
- "The ball and courtyard practice point to an accidental football hit."),
-("The Library Note","A rare book was moved from its shelf. A note was left behind.",
- ["The note was written with a blue pen.","Only the librarian uses the blue inventory pen.","The librarian's desk log shows the book was checked out.","The shelf label was changed last week."],
- ["The librarian moved it for inventory","A visitor stole it","A student hid it","The book vanished"],0,"easy",
- "The desk log confirms the librarian checked it out for inventory."),
-("The Garden Footprints","Fresh footprints crossed a wet garden after a school event.",
- ["The prints start at the gate and end at the tool shed.","The shed key was signed out by the gardener.","No prints lead away from the shed.","A flower pot was moved beside the shed."],
- ["The gardener moved the pot","A guest stole flowers","A dog ran through","The principal"],0,"easy",
- "The gardener had the key and the tracks lead directly to the shed."),
-("The Clock Mystery","The office clock was 20 minutes slow during an important meeting.",
- ["The clock stopped when its battery became loose.","The wall socket clock showed the correct time.","A student had replaced the battery yesterday.","The clock restarted after being tapped."],
- ["The clock battery was loose","The meeting started early","The wall clock was stolen","The principal changed it"],0,"easy",
- "The loose battery explains why the clock stopped and lost time."),
-("The Vanishing Lunch","A lunchbox disappeared from the staff room.",
- ["A food wrapper was found in the recycling bin.","The lunchbox owner's name was on the wrapper.","The room camera shows nobody entered after lunch began.","The owner had moved tables."],
- ["A colleague stole it","The owner ate lunch and forgot","A visitor took it","The camera failed"],1,"easy",
- "The named wrapper and camera evidence show the owner had eaten it."),
-("The Wet Painting","A painting in the art room was wet though no one admitted touching it.",
- ["A water cup was knocked over beside the painting.","The paint is water-soluble.","The window was closed and the roof was dry.","A brush was lying in the spill."],
- ["Rain came through the roof","A student splashed water while painting","A pipe burst","The painting was washed"],1,"easy",
- "The spilled water cup and brush are the direct evidence."),
-("The Missing Key","The science lab key went missing during a practical lesson.",
- ["The key was last seen beside the attendance register.","The register was carried to the office.","The office clerk found a key inside the register.","No lock was damaged."],
- ["A thief broke in","The key travelled inside the register","A student copied the key","The key was never missing"],1,"easy",
- "The key was found inside the register that was taken to the office."),
-("The Strange Footsteps","Footsteps were heard on the roof at night.",
- ["The roof inspection found tiny muddy paw prints.","A nearby tree touches the roof edge.","A cat was seen near the tree.","The roof door was locked."],
- ["A burglar","A cat climbed from the tree","A teacher walked there","A machine made the sound"],1,"easy",
- "The paw prints and tree provide a clear route for the cat."),
-("The Switched Labels","Two science jars had their labels switched.",
- ["Both labels were wet with glue.","One jar contained salt crystals, the other sugar.","The lab assistant had prepared both jars.","The assistant's notebook lists the correct positions."],
- ["The assistant accidentally swapped labels","A student drank the contents","The jars changed naturally","A visitor entered"],0,"medium",
- "The preparation notes and wet glue point to an accidental label swap."),
-("The Last Train Ticket","A ticket disappeared from a desk before a trip.",
- ["A ticket-shaped paper cut-out was in the waste bin.","The real ticket was still in the owner's bag.","The desk drawer was locked.","A friend had made a paper model for a game."],
- ["A thief took the ticket","The ticket was mistaken for the paper model","The owner lost it outdoors","The train company cancelled it"],1,"medium",
- "The real ticket remained in the bag; only the paper model was discarded."),
-("The Frozen Fountain","The garden fountain stopped working overnight.",
- ["The pump switch was on.","The water filter was packed with fallen leaves.","There was no power outage.","A gardener had trimmed the nearby trees."],
- ["The pump was stolen","Leaves blocked the filter","The fountain froze","Someone unplugged it"],1,"medium",
- "The blocked filter explains why the running pump could not circulate water."),
-("The Duplicate Drawing","A design drawing appeared twice in a competition folder.",
- ["Both copies have the same tiny pencil mark.","The scanner creates exact copies.","The folder log shows one scan session.","Two students submitted similar ideas."],
- ["One drawing was scanned twice","Two students copied each other","A judge duplicated it","The original was replaced"],0,"medium",
- "The identical mark and single scan session show it was duplicated digitally."),
-("The Empty Aquarium","The aquarium was empty in the morning, but there was no broken glass.",
- ["The drain tap was open.","The floor was wet only near the tank stand.","The fish net was dry.","The aquarium had been cleaned the previous evening."],
- ["Fish jumped out","The tank drained through its open tap","A cat took the fish","The glass evaporated"],1,"medium",
- "An open drain tap explains the missing water without broken glass."),
-("The Puzzle Contest","A puzzle answer was known before the contest began.",
- ["The answer sheet was printed the night before.","The printer history shows one extra copy.","The extra copy was in the organiser's folder.","Contestants entered after the doors opened."],
- ["A contestant guessed it","The organiser had an extra printout","The puzzle was too easy","A judge announced it"],1,"hard",
- "The extra copy in the organiser's folder is the strongest evidence."),
-("The Museum Shadow","A shadow was seen moving in a closed museum gallery.",
- ["The motion sensor log shows no door opening.","A rotating display light was switched on.","The shadow moved in a regular circle.","The windows were covered."],
- ["A thief was hiding","A rotating display light made the shadow","A guard walked through","A window reflection"],1,"hard",
- "The regular circular motion matches the rotating display light."),
-("The Code on the Board","A secret code appeared on a classroom board.",
- ["The symbols match the first letters of the timetable subjects.","The timetable was pinned beside the board.","The writing was made with the teacher's marker.","No one entered after class."],
- ["A random prank","A timetable-based reminder","A secret password from outside","A cleaning note"],1,"hard",
- "The symbols correspond to the timetable's subject initials."),
-("The Disappearing Model","A model bridge disappeared from the exhibition table.",
- ["The table cloth has a rectangular dust-free outline.","A storage box has the same rectangular shape.","The caretaker signed out the storage box.","The exit camera shows no large object leaving."],
- ["A visitor stole it","The caretaker stored it in the box","The model collapsed","A student hid it outside"],1,"hard",
- "The matching outline and signed-out box show it was stored safely."),
-("The Final Riddle","A locked drawer opened without damage, and a note was inside.",
- ["The drawer uses a four-digit code.","The note says 'use the year the club began'.","The club record shows it began in 2018.","The code log shows 2018 was entered once."],
- ["A lock was forced","The club's founding year was the code","The drawer was already open","A duplicate key was used"],1,"hard",
- "The note, club record and code log all point to 2018.")
+GK = [
+    ("Which planet is known as the Red Planet?", ["Venus", "Mars", "Jupiter", "Mercury"], 1, "Mars appears reddish because of iron oxide on its surface.", "લાલ ગ્રહ તરીકે કયો ગ્રહ ઓળખાય છે?", "लाल ग्रह किसे कहा जाता है?"),
+    ("Which gas do plants absorb during photosynthesis?", ["Oxygen", "Nitrogen", "Carbon dioxide", "Hydrogen"], 2, "Plants use carbon dioxide, water and light to make sugars.", "પ્રકાશસંશ્લેષણ દરમિયાન છોડ કયો વાયુ લે છે?", "प्रकाश संश्लेषण में पौधे कौन-सी गैस लेते हैं?"),
+    ("How many sides does a hexagon have?", ["5", "6", "7", "8"], 1, "A hexagon has six sides.", "ષટ્કોણની કેટલી બાજુ હોય છે?", "षट्भुज की कितनी भुजाएँ होती हैं?"),
+    ("Which is the largest ocean on Earth?", ["Atlantic", "Indian", "Arctic", "Pacific"], 3, "The Pacific Ocean is the largest ocean.", "પૃથ્વીનો સૌથી મોટો મહાસાગર કયો છે?", "पृथ्वी का सबसे बड़ा महासागर कौन-सा है?"),
+    ("What is the chemical symbol for gold?", ["Ag", "Au", "Gd", "Go"], 1, "Au comes from the Latin word aurum.", "સોનાનું રાસાયણિક ચિહ્ન શું છે?", "सोने का रासायनिक संकेत क्या है?"),
+    ("Which instrument measures atmospheric pressure?", ["Thermometer", "Barometer", "Ammeter", "Hygrometer"], 1, "A barometer measures atmospheric pressure.", "વાતાવરણીય દબાણ કયું સાધન માપે છે?", "वायुमंडलीय दबाव कौन-सा यंत्र मापता है?"),
+    ("Which continent has the most countries?", ["Asia", "Europe", "Africa", "South America"], 2, "Africa has the highest number of sovereign countries.", "સૌથી વધુ દેશો કયા ખંડમાં છે?", "सबसे अधिक देश किस महाद्वीप में हैं?"),
+    ("What is the SI unit of electric current?", ["Volt", "Ohm", "Ampere", "Watt"], 2, "Electric current is measured in amperes.", "વિદ્યુત પ્રવાહનો SI એકમ કયો છે?", "विद्युत धारा की SI इकाई क्या है?"),
+    ("Which part of a computer performs calculations?", ["Monitor", "CPU", "Keyboard", "Speaker"], 1, "The CPU executes instructions and calculations.", "કમ્પ્યુટરમાં ગણતરી કોણ કરે છે?", "कंप्यूटर में गणना कौन करता है?"),
+    ("At what temperature does pure water freeze at standard pressure?", ["0°C", "10°C", "32°C", "100°C"], 0, "Pure water freezes at 0°C at standard pressure.", "સામાન્ય દબાણે શુદ્ધ પાણી કેટલા °C પર થીજે છે?", "सामान्य दाब पर शुद्ध पानी कितने °C पर जमता है?"),
 ]
 
-def detective_game():
-    st.subheader("🕵️ DETECTIVE MIND")
-    st.write("દરેક કેસની વાર્તા અને Clues વાંચો. પુરાવાના આધારે સાચો જવાબ પસંદ કરો.")
-    if "dm_index" not in st.session_state:
-        st.session_state.dm_index = 0
-        st.session_state.dm_score = 0
-        st.session_state.dm_correct = 0
-        st.session_state.dm_solved = []
-        st.session_state.dm_hint_used = []
-        st.session_state.dm_answered = False
-        st.session_state.dm_total = 20
+MATHS = [
+    ("If 2x + 7 = 19, what is x?", ["5", "6", "7", "8"], 1, "2x = 12, so x = 6."),
+    ("The roots of x² − 5x + 6 = 0 are:", ["1, 6", "2, 3", "−2, −3", "3, 5"], 1, "Factorise as (x − 2)(x − 3) = 0."),
+    ("If sin θ = 3/5 for an acute angle, cos θ = ?", ["2/5", "3/4", "4/5", "5/4"], 2, "Using sin²θ + cos²θ = 1 gives cos θ = 4/5."),
+    ("The sum of first 10 natural numbers is:", ["45", "50", "55", "60"], 2, "n(n+1)/2 = 10×11/2 = 55."),
+    ("If f(x) = x² + 2x, then f(−3) = ?", ["−3", "3", "9", "15"], 1, "9 − 6 = 3."),
+    ("A fair die is rolled. Probability of an even number is:", ["1/6", "1/3", "1/2", "2/3"], 2, "Even outcomes are 2, 4, 6: three of six."),
+    ("If log₁₀(1000) = x, then x = ?", ["2", "3", "10", "100"], 1, "10³ = 1000."),
+    ("The slope of a line parallel to y = 4x + 2 is:", ["−4", "1/4", "2", "4"], 3, "Parallel non-vertical lines have equal slopes."),
+    ("If the radius of a circle doubles, its area becomes:", ["2 times", "3 times", "4 times", "8 times"], 2, "Area is πr², so doubling r multiplies area by four."),
+    ("For aₙ = 3n + 2, the 8th term is:", ["24", "25", "26", "27"], 2, "3(8) + 2 = 26."),
+]
 
-    idx = st.session_state.dm_index
-    if idx >= len(CASES):
-        st.markdown("### 🏆 Detective Performance Report")
-        st.metric("Solved cases", f"{st.session_state.dm_correct}/20")
-        st.metric("Total score", st.session_state.dm_score)
-        record_and_finish("DETECTIVE MIND", st.session_state.dm_score,
-                          st.session_state.dm_correct, 20, 20,
-                          {"solved_cases": st.session_state.dm_solved,
-                           "hints_used": st.session_state.dm_hint_used})
-        return
+LOGIC = [
+    ("Find the next number: 2, 6, 12, 20, 30, ?", ["36", "40", "42", "44"], 2, "Differences are 4, 6, 8, 10, then 12."),
+    ("Which item does not belong?", ["Triangle", "Square", "Circle", "Cube"], 3, "Cube is three-dimensional; the others are plane shapes."),
+    ("If all Bloops are Razzies and all Razzies are Lazzies, then all Bloops are:", ["Lazzies", "Not Lazzies", "Both", "Unknown"], 0, "The relationship is transitive."),
+    ("A clock shows 3:00. What is the angle between its hands?", ["45°", "60°", "90°", "120°"], 2, "At 3:00 the hands are perpendicular."),
+    ("Complete the pattern: AZ, BY, CX, DW, ?", ["EV", "EU", "FV", "EX"], 0, "First letters move forward; second letters move backward."),
+    ("You face north, turn right, then turn around. Which way now?", ["North", "South", "East", "West"], 3, "North → East → opposite direction = West."),
+    ("Which number is different?", ["16", "25", "36", "48"], 3, "16, 25 and 36 are perfect squares; 48 is not."),
+    ("If yesterday was Monday, what day is the day after tomorrow?", ["Tuesday", "Wednesday", "Thursday", "Friday"], 2, "Yesterday Monday → today Tuesday → tomorrow Wednesday → day after Thursday."),
+]
 
-    case = CASES[idx]
-    title, story, clues, answers, correct, difficulty, hint = case
-    st.progress(idx/20, text=f"Case {idx+1}/20 • {difficulty.upper()}")
-    a,b,c = st.columns(3)
-    a.metric("Score", st.session_state.dm_score)
-    b.metric("Solved", st.session_state.dm_correct)
-    c.metric("Remaining", 20-idx)
-    with st.container(border=True):
-        st.markdown(f"### CASE {idx+1}: {title}")
-        st.write(story)
-    st.markdown("#### 🔎 Investigation Clues")
-    for n, clue in enumerate(clues, 1):
-        with st.expander(f"Clue {n}"):
-            st.write(clue)
+# ------------------------------ HELPERS -------------------------------------
+def _t(lang: str, key: str) -> str:
+    return TEXT.get(lang, TEXT["en"]).get(key, TEXT["en"].get(key, key))
 
-    hint_key = f"dm_hint_{idx}"
-    if idx not in st.session_state.dm_hint_used:
-        if st.button("💡 Show Hint (−5 points)", key=hint_key):
-            st.session_state.dm_hint_used.append(idx)
-            st.session_state.dm_score = max(0, st.session_state.dm_score - 5)
-            st.info(hint)
-    else:
-        st.info(hint)
 
-    if not st.session_state.dm_answered:
-        choice = st.radio("તમારો આરોપી / સાચો જવાબ પસંદ કરો:", answers,
-                          key=f"dm_answer_{idx}")
-        if st.button("🔐 Solve Case", key=f"dm_solve_{idx}"):
-            selected = answers.index(choice)
-            if selected == correct:
-                st.session_state.dm_score += 25
-                st.session_state.dm_correct += 1
-                st.success("સાચું! Case solved. +25 points")
-            else:
-                st.error(f"ખોટો જવાબ. સાચો જવાબ: {answers[correct]}")
-            st.session_state.dm_solved.append({"case": title, "correct": selected == correct})
-            st.session_state.dm_answered = True
+def _user_key(user: dict) -> str:
+    return str(user.get("id") or user.get("username") or "").strip()
+
+
+def _set_view(view: str):
+    st.session_state["mp_view"] = view
+    st.session_state["mp_nav"] = view
+
+
+def _load_profile(sb, student_id: str, username: str) -> dict:
+    try:
+        res = sb.table("mind_power_profiles").select("*").eq("student_id", student_id).limit(1).execute()
+        if res.data:
+            return res.data[0]
+        # Profile is created by the secure RPC after the first completed game.
+    except Exception:
+        pass
+    return {"student_id": student_id, "username": username, "total_xp": 0, "level": 1}
+
+
+def _load_sessions(sb, student_id: str, limit: int = 200) -> list[dict]:
+    res = (sb.table("mind_power_sessions").select("*").eq("student_id", student_id)
+           .order("created_at", desc=True).limit(limit).execute())
+    return res.data or []
+
+
+def _award_result(sb, user: dict, game_id: str, correct: int, total: int,
+                  duration_seconds: float, details: dict, attempt_id: str) -> dict:
+    """The database computes XP; no XP argument is accepted from the UI."""
+    payload = {
+        "p_attempt_id": attempt_id,
+        "p_student_id": _user_key(user),
+        "p_username": str(user.get("username", "")),
+        "p_full_name": str(user.get("full_name", "")),
+        "p_game_id": game_id,
+        "p_correct": int(max(0, correct)),
+        "p_total": int(max(1, total)),
+        "p_duration_seconds": float(max(0, duration_seconds)),
+        "p_details": details,
+    }
+    result = sb.rpc("complete_mind_power_game", payload).execute()
+    data = result.data
+    if isinstance(data, list) and data:
+        data = data[0]
+    if not isinstance(data, dict):
+        raise RuntimeError("Supabase XP function returned an unexpected response. Check the SQL migration.")
+    return data
+
+
+def _groq_client():
+    try:
+        api_key = str(st.secrets.get("GROQ_API_KEY", "")).strip()
+    except Exception:
+        api_key = ""
+    if not api_key:
+        return None
+    try:
+        from groq import Groq
+        return Groq(api_key=api_key)
+    except Exception:
+        return None
+
+
+def _ai_feedback(user: dict, sessions: list[dict], lang: str) -> str:
+    if not sessions:
+        return ""
+    summary = []
+    for row in sessions[:60]:
+        summary.append({
+            "game": row.get("game_id"), "accuracy": row.get("accuracy_percent"),
+            "correct": row.get("correct_count"), "total": row.get("question_count"),
+            "duration_seconds": row.get("duration_seconds"), "created_at": row.get("created_at"),
+        })
+    client = _groq_client()
+    if client is None:
+        return _fallback_feedback(sessions, lang)
+    language = {"gu": "Gujarati", "en": "English", "hi": "Hindi"}.get(lang, "English")
+    prompt = (
+        "You are an educational practice coach for a school brain-game platform. "
+        "Analyze only the supplied game-performance data. Do not claim to measure IQ, diagnose a condition, "
+        "or prove brain development. Give 3 concise strengths/observations and 3 practical practice suggestions. "
+        "Mention that trends need repeated sessions. Respond in " + language + ". Data: " + json.dumps(summary, ensure_ascii=False)
+    )
+    try:
+        completion = client.chat.completions.create(
+            model="llama-3.3-70b-versatile", messages=[{"role": "user", "content": prompt}],
+            temperature=0.3, max_tokens=650,
+        )
+        return completion.choices[0].message.content.strip()
+    except Exception:
+        return _fallback_feedback(sessions, lang)
+
+
+def _fallback_feedback(sessions: list[dict], lang: str) -> str:
+    by_game = {}
+    for row in sessions:
+        g = row.get("game_id", "other")
+        by_game.setdefault(g, []).append(float(row.get("accuracy_percent") or 0))
+    labels = {
+        "gu": ("હાલના પ્રયાસોમાં", "વધુ પ્રેક્ટિસ માટે સૌથી ઓછી ચોકસાઈ ધરાવતી ગેમ પસંદ કરો. દરેક પ્રયાસ પછી પરિણામની સરખામણી કરો."),
+        "hi": ("आपके हाल के प्रयासों में", "अधिक अभ्यास के लिए सबसे कम सटीकता वाले गेम को चुनें और अगले प्रयासों से तुलना करें।"),
+        "en": ("In your recent attempts", "For more practice, choose the game with the lowest accuracy and compare your next attempts."),
+    }
+    a, b = labels.get(lang, labels["en"])
+    ranked = sorted(((sum(v)/len(v), k) for k, v in by_game.items()), reverse=True)
+    best = ranked[0][1] if ranked else "—"
+    needs = ranked[-1][1] if ranked else "—"
+    return f"{a}, your strongest average result is {best}. Your next practice opportunity is {needs}. {b}"
+
+
+def _game_intro(title: str, desc: str, icon: str):
+    st.markdown(f"<div class='mp-game-head'><div class='mp-game-icon'>{icon}</div><div><div class='mp-eyebrow'>MIND POWER CHALLENGE</div><h2>{title}</h2><p>{desc}</p></div></div>", unsafe_allow_html=True)
+
+
+def _finish(sb, user, game_id, correct, total, started_at, details, lang):
+    elapsed = time.time() - started_at
+    try:
+        attempt_key = f"mp_attempt_id_{game_id}"
+        attempt_id = st.session_state.setdefault(attempt_key, str(uuid.uuid4()))
+        result = _award_result(sb, user, game_id, correct, total, elapsed, details, attempt_id)
+        st.session_state["mp_last_result"] = result
+        st.session_state["mp_last_game"] = game_id
+        st.success(f"{_t(lang, 'done')}  +{result.get('xp_awarded', 0)} XP")
+        st.metric(_t(lang, "xp"), result.get("total_xp", 0))
+        st.metric(_t(lang, "level"), result.get("level", 1))
+        if result.get("level_up"):
+            st.balloons()
+            st.success("🎉 Level up! A new level has been unlocked.")
+        st.info("Your result has been saved to your student profile.")
+        return True
+    except Exception as exc:
+        st.error("Could not save this game to Supabase. Your XP was not awarded. Please retry after checking the database setup.")
+        st.caption(f"Technical detail: {type(exc).__name__}. Ensure the Mind Power SQL migration has been run.")
+        return False
+
+# ------------------------------ GAMES ---------------------------------------
+def _memory_game(sb, user, lang):
+    _game_intro("Memory Flash", "Remember the words and reproduce their exact sequence.", "🧠")
+    key = "mp_memory"
+    state = st.session_state.setdefault(key, {"phase": "ready", "level": 1})
+    if state["phase"] == "ready":
+        count = min(5 + (state["level"] - 1), 10)
+        st.info(f"{_t(lang, 'remember')}  •  {count} words • 10 seconds")
+        if st.button(_t(lang, "start_round"), type="primary", key="mp_mem_start"):
+            previous = st.session_state.get("mp_last_words", [])
+            candidates = [w for w in WORDS[lang] if w not in previous]
+            chosen_words = random.sample(candidates if len(candidates) >= count else WORDS[lang], count)
+            st.session_state["mp_last_words"] = chosen_words
+            state.update({"phase": "show", "words": chosen_words, "started": time.time()})
             st.rerun()
-    else:
-        if st.button("➡️ Next Mystery Case", key=f"dm_next_{idx}"):
-            st.session_state.dm_index += 1
-            st.session_state.dm_answered = False
+    elif state["phase"] == "show":
+        elapsed = time.time() - state["started"]
+        remaining = max(0, 10 - int(elapsed))
+        st.markdown("<div class='mp-word-grid'>" + "".join(f"<span>{w}</span>" for w in state["words"]) + "</div>", unsafe_allow_html=True)
+        st.progress(remaining / 10, text=f"{_t(lang, 'time')}: {remaining}s")
+        if remaining <= 0:
+            state["phase"] = "answer"
+            st.rerun()
+        time.sleep(0.15)
+        st.rerun()
+    elif state["phase"] == "answer":
+        st.warning(_t(lang, "sequence"))
+        with st.form("mp_memory_answers"):
+            answers = [st.text_input(f"{i+1}", key=f"mp_mem_ans_{state['level']}_{i}") for i in range(len(state["words"]))]
+            submitted = st.form_submit_button(_t(lang, "submit"), type="primary")
+        if submitted:
+            normalized = [x.strip().casefold() for x in answers]
+            target = [x.casefold() for x in state["words"]]
+            correct = sum(a == b for a, b in zip(normalized, target))
+            state.update({"phase": "result", "correct": correct, "total": len(target), "answers": answers})
+            st.rerun()
+    elif state["phase"] == "result":
+        c, total = state["correct"], state["total"]
+        st.metric(_t(lang, "correct"), f"{c}/{total}")
+        st.caption("Correct sequence: " + " → ".join(state["words"]))
+        if not state.get("awarded"):
+            state["awarded"] = bool(_finish(sb, user, "memory_flash", c, total, state["started"], {"level": state["level"]}, lang))
+        if not state.get("awarded") and st.button("Retry saving result", key="mp_mem_retry"):
+            st.rerun()
+        if st.button(_t(lang, "new_round"), key="mp_mem_next"):
+            state.update({"phase": "ready", "level": state["level"] + 1})
+            state.pop("awarded", None)
+            st.session_state.pop("mp_attempt_id_memory_flash", None)
             st.rerun()
 
-# ------------------------- MATH NINJA -------------------------
 
-def make_math_question(level):
-    operations = ["+", "-"]
-    if level >= 3:
-        operations.append("*")
-    if level >= 6:
-        operations.append("/")
-    op = random.choice(operations)
-    max_num = min(10 + level * 4, 150)
-    a = random.randint(2, max_num)
-    b = random.randint(2, max_num)
-    if op == "+":
-        answer = a+b
-    elif op == "-":
-        if b > a:
-            a,b = b,a
-        answer = a-b
-    elif op == "*":
-        a = random.randint(2, min(20, level+4))
-        b = random.randint(2, min(15, level+3))
-        answer = a*b
+def _colour_game(sb, user, lang):
+    _game_intro("Color Confusion", "Name the ink colour, not the written word.", "🎨")
+    key = "mp_colour"
+    state = st.session_state.setdefault(key, {"phase": "ready", "q": 0, "correct": 0, "total": 10, "answers": []})
+    if state["phase"] == "ready":
+        st.info("10 questions • 10 seconds per question • new word/ink combinations every round")
+        if st.button(_t(lang, "start_round"), type="primary", key="mp_col_start"):
+            state.update({"phase": "play", "q": 0, "correct": 0, "answers": [], "started": time.time(), "deadline": time.time()+10, "current": None})
+            st.rerun()
+    elif state["phase"] == "play":
+        @st.fragment(run_every="250ms")
+        def live():
+            remaining = max(0, state["deadline"] - time.time())
+            st.progress(state["q"] / state["total"], text=f"Question {state['q']+1}/{state['total']}")
+            st.metric(_t(lang, "time"), f"{remaining:.1f}s")
+            if remaining <= 0:
+                state["answers"].append({"timeout": True})
+                state["q"] += 1
+                if state["q"] >= state["total"]:
+                    state["phase"] = "result"
+                else:
+                    state["current"] = None
+                    state.pop("choices", None)
+                    state["deadline"] = time.time()+10
+                st.rerun()
+            if state["current"] is None:
+                pairs = [(w, c) for w in COLORS for c in COLORS if w != c]
+                previous_pair = st.session_state.get("mp_last_colour_pair")
+                available = [pair for pair in pairs if pair != previous_pair]
+                word, ink = random.choice(available or pairs)
+                state["current"] = (word, ink)
+                st.session_state["mp_last_colour_pair"] = (word, ink)
+            word, ink = state["current"]
+            if "choices" not in state:
+                state["choices"] = random.sample(list(COLORS.keys()), len(COLORS))
+            st.markdown(f"<div class='mp-stroop' style='color:{COLORS[ink][0]}'>{word}</div>", unsafe_allow_html=True)
+            st.write(_t(lang, "colour"))
+            cols = st.columns(3)
+            for i, name in enumerate(state["choices"]):
+                with cols[i % 3]:
+                    color_label = name if lang == "en" else COLORS[name][1 if lang == "gu" else 2]
+                    if st.button(color_label, key=f"mp_col_{state['q']}_{name}", use_container_width=True):
+                        ok = name == ink
+                        state["correct"] += int(ok)
+                        state["answers"].append({"word": word, "ink": ink, "correct": ok})
+                        state["q"] += 1
+                        if state["q"] >= state["total"]:
+                            state["phase"] = "result"
+                        else:
+                            state["current"] = None
+                            state.pop("choices", None)
+                            state["deadline"] = time.time()+10
+                        st.rerun()
+        live()
+    elif state["phase"] == "result":
+        c, total = state["correct"], state["total"]
+        st.metric(_t(lang, "correct"), f"{c}/{total}")
+        if not state.get("awarded"):
+            state["awarded"] = bool(_finish(sb, user, "color_confusion", c, total, state["started"], {"answers": state["answers"]}, lang))
+        if not state.get("awarded") and st.button("Retry saving result", key="mp_col_retry"):
+            st.rerun()
+        if st.button(_t(lang, "new_round"), key="mp_col_reset"):
+            st.session_state.pop(key, None); st.session_state.pop("mp_attempt_id_color_confusion", None); st.rerun()
+
+
+def _timed_mcq(sb, user, lang, game_id, title, icon, bank, seconds=10, question_count=10):
+    _game_intro(title, "A fresh set of timed questions on every attempt.", icon)
+    key = "mp_" + game_id
+    state = st.session_state.setdefault(key, {"phase": "ready"})
+    if state["phase"] == "ready":
+        st.info(f"{question_count} questions • {seconds} seconds per question • timer resets for each next question")
+        if st.button(_t(lang, "start_round"), type="primary", key=key+"_start"):
+            pool = bank.copy(); random.shuffle(pool)
+            state.update({"phase": "play", "questions": pool[:question_count], "index": 0, "correct": 0,
+                          "answers": [], "started": time.time(), "deadline": time.time()+seconds})
+            st.rerun()
+    elif state["phase"] == "play":
+        @st.fragment(run_every="250ms")
+        def live():
+            q = state["questions"][state["index"]]
+            remaining = max(0, state["deadline"] - time.time())
+            st.progress(state["index"] / len(state["questions"]), text=f"Question {state['index']+1}/{len(state['questions'])}")
+            st.metric(_t(lang, "time"), f"{remaining:.1f}s")
+            if remaining <= 0:
+                state["answers"].append({"question": q[0], "timeout": True})
+                state["index"] += 1
+                if state["index"] >= len(state["questions"]):
+                    state["phase"] = "result"
+                else:
+                    state["deadline"] = time.time() + seconds
+                    state.pop("selected_options", None)
+                st.rerun()
+                return
+            question = q[4] if game_id == "knowledge_storm" and lang == "gu" else q[5] if game_id == "knowledge_storm" and lang == "hi" else q[0]
+            st.markdown(f"<div class='mp-question'>{question}</div>", unsafe_allow_html=True)
+            if "selected_options" not in state or state.get("shown_index") != state["index"]:
+                state["selected_options"] = list(range(len(q[1])))
+                random.shuffle(state["selected_options"])
+                state["shown_index"] = state["index"]
+            opts = state["selected_options"]
+            cols = st.columns(2)
+            for i, original_idx in enumerate(opts):
+                with cols[i % 2]:
+                    if st.button(q[1][original_idx], key=f"{key}_q{state['index']}_o{original_idx}", use_container_width=True):
+                        ok = original_idx == q[2]
+                        state["correct"] += int(ok)
+                        state["answers"].append({"question": q[0], "selected": original_idx, "correct": ok})
+                        state["index"] += 1
+                        if state["index"] >= len(state["questions"]):
+                            state["phase"] = "result"
+                        else:
+                            state["deadline"] = time.time() + seconds
+                            state.pop("selected_options", None)
+                        st.rerun()
+        live()
+    elif state["phase"] == "result":
+        c, total = state["correct"], len(state["questions"])
+        st.metric(_t(lang, "correct"), f"{c}/{total}")
+        st.metric(_t(lang, "accuracy"), f"{round(c/total*100)}%")
+        if not state.get("awarded"):
+            state["awarded"] = bool(_finish(sb, user, game_id, c, total, state["started"], {"answers": state["answers"]}, lang))
+        if not state.get("awarded") and st.button("Retry saving result", key=key+"_retry"):
+            st.rerun()
+        if st.button(_t(lang, "new_round"), key=key+"_again"):
+            st.session_state.pop(key, None); st.session_state.pop("mp_attempt_id_"+game_id, None); st.rerun()
+
+
+# Picture Detective scenes are generated as SVG so the questions always match
+# the actual displayed picture. A new scene is selected on every attempt.
+SCENES = [
+    {"name":"Sunny Park", "facts":["sun","tree","red ball","two birds","bench"], "questions":[
+        ("What colour was the ball?",["Blue","Red","Green","Yellow"],1),
+        ("How many birds were shown?",["One","Two","Three","Four"],1),
+        ("Which object provided shade?",["Tree","Car","House","Lamp"],0),
+        ("Was a bench visible?",["Yes","No"],0),
+        ("What was in the sky?",["Moon","Sun","Airplane","Rainbow"],1)]},
+    {"name":"School Yard", "facts":["school","clock","blue bag","three windows","flag"], "questions":[
+        ("What colour was the school bag?",["Red","Blue","Black","Green"],1),
+        ("How many windows were shown?",["Two","Three","Four","Five"],1),
+        ("What was above the building?",["Flag","Cloud","Bird","Ball"],0),
+        ("Was a clock visible?",["Yes","No"],0),
+        ("Which place did the picture show?",["Hospital","School","Shop","Station"],1)]},
+    {"name":"Farm Morning", "facts":["barn","cow","yellow sun","two hay bales","red tractor"], "questions":[
+        ("Which vehicle was shown?",["Bus","Car","Tractor","Train"],2),
+        ("What colour was the tractor?",["Red","Blue","Yellow","Green"],0),
+        ("How many hay bales were shown?",["One","Two","Three","Four"],1),
+        ("Which animal was visible?",["Horse","Cow","Sheep","Dog"],1),
+        ("Was there a barn?",["Yes","No"],0)]},
+    {"name":"City Street", "facts":["two buildings","traffic light","yellow bus","three clouds","tree"], "questions":[
+        ("What colour was the bus?",["Yellow","Red","Blue","White"],0),
+        ("How many clouds were shown?",["One","Two","Three","Four"],2),
+        ("Which signal was visible?",["Traffic light","Rail signal","Warning sign","None"],0),
+        ("How many tall buildings were shown?",["One","Two","Three","Four"],1),
+        ("Was a tree visible?",["Yes","No"],0)]},
+]
+
+
+def _scene_svg(scene: dict) -> bytes:
+    name = scene["name"]
+    common = "<rect width='900' height='420' fill='#102846'/><circle cx='760' cy='75' r='42' fill='#ffd166'/><g fill='#e8f4ff' opacity='.9'><ellipse cx='140' cy='70' rx='32' ry='14'/><ellipse cx='165' cy='62' rx='25' ry='18'/><ellipse cx='190' cy='72' rx='30' ry='13'/><ellipse cx='360' cy='95' rx='28' ry='12'/><ellipse cx='382' cy='88' rx='22' ry='16'/><ellipse cx='404' cy='96' rx='27' ry='12'/><ellipse cx='540' cy='55' rx='28' ry='12'/><ellipse cx='562' cy='48' rx='22' ry='16'/><ellipse cx='585' cy='57' rx='27' ry='12'/></g><path d='M0 300 Q200 250 400 300 T900 290 V420 H0Z' fill='#174b61'/>"
+    if name == "Sunny Park":
+        art = "<rect x='90' y='245' width='230' height='16' rx='8' fill='#b87943'/><rect x='115' y='260' width='14' height='65' fill='#b87943'/><rect x='280' y='260' width='14' height='65' fill='#b87943'/><rect x='490' y='155' width='28' height='150' fill='#8d5a35'/><circle cx='505' cy='125' r='78' fill='#36a66b'/><circle cx='455' cy='150' r='48' fill='#36a66b'/><circle cx='550' cy='150' r='48' fill='#36a66b'/><circle cx='360' cy='315' r='23' fill='#ef4444'/><path d='M650 95 q20 -20 40 0 q20 -20 40 0' fill='none' stroke='white' stroke-width='8'/><path d='M700 125 q20 -20 40 0 q20 -20 40 0' fill='none' stroke='white' stroke-width='8'/>"
+    elif name == "School Yard":
+        art = "<rect x='230' y='135' width='430' height='190' fill='#d7e7f5'/><path d='M200 145 L445 35 L690 145Z' fill='#3e6e9e'/><g fill='#2c4b6a'><rect x='285' y='185' width='58' height='65'/><rect x='415' y='185' width='58' height='65'/><rect x='545' y='185' width='58' height='65'/></g><rect x='390' y='260' width='90' height='65' fill='#a36c45'/><path d='M450 35 V-5' stroke='white' stroke-width='5'/><path d='M455 0 L525 18 L455 36Z' fill='#ef4444'/><rect x='690' y='240' width='70' height='50' rx='8' fill='#2879d0'/><circle cx='600' cy='165' r='22' fill='#fff'/><path d='M600 150 V165 L612 174' stroke='#26415d' stroke-width='4' fill='none'/><circle cx='705' cy='295' r='13' fill='#101820'/><circle cx='745' cy='295' r='13' fill='#101820'/><circle cx='105' cy='100' r='28' fill='#d9e7f2'/>"
+    elif name == "Farm Morning":
+        art = "<rect x='90' y='180' width='220' height='145' fill='#b65b42'/><path d='M65 190 L200 85 L335 190Z' fill='#7b3440'/><rect x='155' y='245' width='85' height='80' fill='#593c36'/><g fill='#d9b36c'><rect x='400' y='270' width='80' height='45' rx='20'/><rect x='520' y='270' width='80' height='45' rx='20'/></g><rect x='650' y='255' width='145' height='55' rx='14' fill='#e5483f'/><rect x='690' y='220' width='65' height='42' fill='#e5483f'/><circle cx='685' cy='315' r='27' fill='#18212c'/><circle cx='770' cy='315' r='27' fill='#18212c'/><ellipse cx='410' cy='240' rx='55' ry='34' fill='#f4f1e8'/><circle cx='460' cy='220' r='25' fill='#f4f1e8'/><circle cx='468' cy='215' r='4' fill='#101820'/>"
     else:
-        answer = random.randint(2, max(3, min(20, level+4)))
-        b = random.randint(2, max(3, min(15, level+3)))
-        a = answer*b
-    return f"{a} {op} {b} = ?", answer
+        art = "<rect x='100' y='115' width='220' height='210' fill='#657f9d'/><rect x='135' y='145' width='45' height='55' fill='#bde0fe'/><rect x='230' y='145' width='45' height='55' fill='#bde0fe'/><rect x='360' y='70' width='230' height='255' fill='#526b8b'/><rect x='395' y='110' width='50' height='55' fill='#bde0fe'/><rect x='500' y='110' width='50' height='55' fill='#bde0fe'/><rect x='650' y='260' width='145' height='55' rx='12' fill='#f2c94c'/><circle cx='680' cy='318' r='22' fill='#17212b'/><circle cx='760' cy='318' r='22' fill='#17212b'/><rect x='45' y='235' width='22' height='100' fill='#2b8a57'/><circle cx='56' cy='210' r='48' fill='#2b8a57'/><rect x='825' y='180' width='12' height='100' fill='#d9e1eb'/><circle cx='831' cy='165' r='16' fill='#ef4444'/><circle cx='831' cy='195' r='16' fill='#f2c94c'/><circle cx='831' cy='225' r='16' fill='#22c55e'/>"
+    svg = f"<svg xmlns='http://www.w3.org/2000/svg' width='900' height='420' viewBox='0 0 900 420'>{common}{art}<text x='30' y='390' fill='#d9f1ff' font-size='22' font-family='Arial'>{name}</text></svg>"
+    return svg.encode("utf-8")
 
-def math_ninja():
-    st.subheader("🥷 MATH NINJA")
-    st.write("દરેક પ્રશ્ન માટે 15 સેકન્ડ. સાચા જવાબે 10 પોઈન્ટ અને સતત સાચા જવાબે Combo Bonus.")
-    if "mn_level" not in st.session_state:
-        st.session_state.mn_level = 1
-        st.session_state.mn_score = 0
-        st.session_state.mn_correct = 0
-        st.session_state.mn_total = 0
-        st.session_state.mn_combo = 0
-        st.session_state.mn_question = None
-        st.session_state.mn_done = False
 
-    level = st.session_state.mn_level
-    if level > 30 or st.session_state.mn_done:
-        st.markdown("### 🏆 MATH NINJA PERFORMANCE")
-        st.metric("Final Score", st.session_state.mn_score)
-        st.metric("Accuracy", f"{round(st.session_state.mn_correct/max(1,st.session_state.mn_total)*100,1)}%")
-        record_and_finish("MATH NINJA", st.session_state.mn_score,
-                          st.session_state.mn_correct, st.session_state.mn_total, 30)
-        return
+def _picture_game(sb, user, lang):
+    _game_intro("Picture Detective", "Observe the scene, then answer five questions from memory.", "🔎")
+    key = "mp_picture"
+    state = st.session_state.setdefault(key, {"phase": "ready"})
+    if state["phase"] == "ready":
+        st.info("20 seconds to observe • image disappears • 5 questions • new picture each attempt")
+        if st.button(_t(lang, "start_round"), type="primary", key="mp_pic_start"):
+            previous_scene = st.session_state.get("mp_last_scene")
+            available_scenes = [scene for scene in SCENES if scene["name"] != previous_scene]
+            chosen_scene = random.choice(available_scenes or SCENES)
+            st.session_state["mp_last_scene"] = chosen_scene["name"]
+            state.update({"phase": "observe", "scene": chosen_scene, "started": time.time(), "observe_start": time.time()})
+            st.rerun()
+    elif state["phase"] == "observe":
+        elapsed = time.time() - state["observe_start"]
+        remaining = max(0, 20 - int(elapsed))
+        svg = base64.b64encode(_scene_svg(state["scene"])).decode("ascii")
+        st.markdown(f"<img class='mp-picture' src='data:image/svg+xml;base64,{svg}' alt='Picture observation scene'/>", unsafe_allow_html=True)
+        st.progress(remaining/20, text=f"Observe carefully • {remaining} seconds")
+        if remaining <= 0:
+            state.update({"phase":"questions", "index":0, "correct":0, "deadline":time.time()+12, "answers":[]})
+            st.rerun()
+        time.sleep(0.15); st.rerun()
+    elif state["phase"] == "questions":
+        @st.fragment(run_every="250ms")
+        def picture_questions():
+            idx = state["index"]
+            q = state["scene"]["questions"][idx]
+            remaining = max(0, state["deadline"] - time.time())
+            st.progress(idx/5, text=f"{_t(lang,'questions')} {idx+1}/5")
+            st.metric(_t(lang,"time"), f"{remaining:.1f}s")
+            if remaining <= 0:
+                state["answers"].append({"question":q[0],"timeout":True}); state["index"] += 1
+                if state["index"] >= 5: state["phase"] = "result"
+                else: state["deadline"] = time.time()+12; state.pop("opts",None)
+                st.rerun()
+                return
+            st.markdown(f"<div class='mp-question'>{q[0]}</div>", unsafe_allow_html=True)
+            if "opts" not in state or state.get("opts_idx") != idx:
+                state["opts"] = list(range(len(q[1]))); random.shuffle(state["opts"]); state["opts_idx"] = idx
+            cols = st.columns(2)
+            for j, oi in enumerate(state["opts"]):
+                with cols[j%2]:
+                    if st.button(q[1][oi], key=f"mp_pic_{idx}_{oi}", use_container_width=True):
+                        ok = oi == q[2]; state["correct"] += int(ok)
+                        state["answers"].append({"question":q[0],"correct":ok})
+                        state["index"] += 1
+                        if state["index"] >= 5: state["phase"] = "result"
+                        else: state["deadline"] = time.time()+12; state.pop("opts",None)
+                        st.rerun()
+        picture_questions()
+    elif state["phase"] == "result":
+        st.metric(_t(lang,"correct"), f"{state['correct']}/5")
+        if not state.get("awarded"):
+            state["awarded"] = bool(_finish(sb,user,"picture_detective",state["correct"],5,state["started"],{"scene":state["scene"]["name"],"answers":state["answers"]},lang))
+        if not state.get("awarded") and st.button("Retry saving result",key="mp_pic_retry"):
+            st.rerun()
+        if st.button(_t(lang,"new_round"),key="mp_pic_back"):
+            st.session_state.pop(key,None); st.session_state.pop("mp_attempt_id_picture_detective",None); st.rerun()
 
-    st.progress((level-1)/30, text=f"Level {level}/30")
+
+def _render_report(sb, user, student_id, lang):
+    st.markdown("## 📊 " + _t(lang,"report"))
+    try:
+        sessions = _load_sessions(sb, student_id)
+        profile = _load_profile(sb, student_id, user.get("username", ""))
+    except Exception as exc:
+        st.error("Could not load the Mind Power report from Supabase.")
+        st.caption(type(exc).__name__); return
+    if not sessions:
+        st.info(_t(lang,"no_data")); return
+    xp = int(profile.get("total_xp",0)); level = int(profile.get("level",1))
     a,b,c = st.columns(3)
-    a.metric("Score", st.session_state.mn_score)
-    b.metric("Combo", st.session_state.mn_combo)
-    c.metric("Correct", st.session_state.mn_correct)
+    a.metric(_t(lang,"xp"),xp); b.metric(_t(lang,"level"),level); c.metric("Games played",len(sessions))
+    totals = {}
+    for row in sessions:
+        gid=row.get("game_id","unknown"); totals.setdefault(gid,{"correct":0,"total":0,"attempts":0,"durations":[]})
+        totals[gid]["correct"] += int(row.get("correct_count",0)); totals[gid]["total"] += int(row.get("question_count",0)); totals[gid]["attempts"] += 1
+        totals[gid]["durations"].append(float(row.get("duration_seconds") or 0))
+    st.markdown("### Game-wise performance")
+    display_names={g[0]:g[1] for g in GAMES}
+    for gid, values in totals.items():
+        acc=round(values["correct"]/max(1,values["total"])*100,1)
+        st.write(f"**{display_names.get(gid,gid)}** · {acc}% accuracy · {values['attempts']} attempts")
+        st.progress(acc/100)
+    st.caption(_t(lang,"report_note"))
+    st.markdown("### 🤖 " + _t(lang,"ai_report"))
+    cache_key=f"mp_ai_feedback_{student_id}_{len(sessions)}_{lang}"
+    if cache_key not in st.session_state:
+        with st.spinner("AI is reviewing your practice history..."):
+            st.session_state[cache_key]=_ai_feedback(user,sessions,lang)
+    st.write(st.session_state[cache_key])
+    st.markdown("### Recent game history")
+    history=[]
+    for row in sessions[:30]:
+        history.append({"Game":display_names.get(row.get("game_id"),row.get("game_id")),"Accuracy":f"{row.get('accuracy_percent',0)}%","Correct":f"{row.get('correct_count',0)}/{row.get('question_count',0)}","XP":row.get("xp_awarded",0),"Date":str(row.get("created_at",""))[:19].replace("T"," ")})
+    st.dataframe(history,use_container_width=True,hide_index=True)
+    csv_data="\ufeff"+"\n".join([",".join(history[0].keys())]+[",".join(str(v).replace(","," ") for v in x.values()) for x in history])
+    st.download_button("⬇️ Download CSV report",csv_data,file_name="mind_power_report.csv",mime="text/csv")
 
-    if st.session_state.mn_question is None:
-        q, answer = make_math_question(level)
-        st.session_state.mn_question = {"text": q, "answer": answer,
-                                        "options": None, "deadline": time.time()+15}
-        wrongs = set()
-        while len(wrongs) < 3:
-            delta = random.randint(1, max(5, level*3))
-            candidate = answer + random.choice([-delta, delta])
-            if candidate != answer and candidate >= 0:
-                wrongs.add(candidate)
-        options = list(wrongs) + [answer]
-        random.shuffle(options)
-        st.session_state.mn_question["options"] = options
 
-    question = st.session_state.mn_question
-    remaining = max(0, int(question["deadline"]-time.time()))
-    st.metric("⏱️ Time remaining (checked on answer)", f"{remaining} seconds")
-    with st.container(border=True):
-        st.markdown(f"## {question['text']}")
-    selected = option_grid(question["options"], f"mn_{level}", 4)
-    if selected is not None:
-        chosen = question["options"][selected]
-        st.session_state.mn_total += 1
-        if time.time() > question["deadline"]:
-            st.warning("સમય પૂરો થયો!")
-            st.session_state.mn_combo = 0
-        elif chosen == question["answer"]:
-            st.session_state.mn_correct += 1
-            st.session_state.mn_combo += 1
-            bonus = min(st.session_state.mn_combo-1, 5) * 2
-            st.session_state.mn_score += 10 + bonus
-            st.success(f"Correct! +{10+bonus} points")
+# ------------------------------ MAIN ENTRY ----------------------------------
+def render_mind_power(user: dict, supabase_client=None):
+    """Called by the existing AB SCHOOL LOOP AI app: render_mind_power(user, SUPABASE)."""
+    if supabase_client is None:
+        st.error("Mind Power requires the existing Supabase connection."); return
+    if str(user.get("role","Student")).lower() in ("teacher","editor"):
+        st.info("Mind Power student games are available from a student account."); return
+
+    st.markdown("""
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+    .mp-shell{background:radial-gradient(circle at 85% 0%,#153b69 0,#091a32 42%,#061326 100%);border:1px solid #1e4771;border-radius:26px;padding:26px;color:#eff8ff;margin-bottom:20px;box-shadow:0 18px 55px #03102255;font-family:Inter,sans-serif}
+    .mp-shell h1,.mp-shell h2,.mp-shell p{color:#f4faff!important}.mp-shell h1{font-size:2.1rem;font-weight:850;margin:4px 0}.mp-shell p{color:#a9c8e8!important}
+    .mp-eyebrow{font-size:.72rem;letter-spacing:2px;color:#57d9ff;font-weight:800}.mp-game-head{display:flex;gap:16px;align-items:center;background:linear-gradient(110deg,#0c2340,#12365b);border:1px solid #22517b;padding:18px;border-radius:18px;margin:12px 0 20px}.mp-game-icon{font-size:2.4rem;background:#17466d;border-radius:16px;padding:12px}.mp-game-head h2{color:#f3f9ff;margin:0;font-size:1.55rem}.mp-game-head p{color:#9fc4e5;margin:3px 0 0}.mp-question{background:#102b49;border:1px solid #2a5b84;color:#f5fbff;border-radius:16px;padding:20px;font-size:1.25rem;font-weight:750;margin:14px 0}.mp-stroop{text-align:center;font-size:3.6rem;font-weight:900;letter-spacing:4px;text-shadow:0 0 24px currentColor;padding:20px}.mp-word-grid{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;padding:24px;background:#0d2744;border:1px solid #245783;border-radius:18px}.mp-word-grid span{background:#173d61;color:#fff;padding:14px 18px;border-radius:12px;font-size:1.2rem;font-weight:800}.mp-picture{width:100%;border-radius:18px;border:1px solid #2c628d;box-shadow:0 12px 35px #020b18}.mp-card{background:linear-gradient(145deg,#102b49,#0b2039);border:1px solid #1f4d75;border-radius:18px;padding:18px;min-height:145px}.mp-card .ico{font-size:1.8rem}.mp-card h3{color:#f5fbff!important;font-size:1.02rem;margin:8px 0 3px}.mp-card p{color:#9fbfdd!important;font-size:.85rem;margin:0}.mp-pill{display:inline-block;background:#123d61;color:#7ce6ff;padding:5px 10px;border-radius:30px;font-size:.72rem;font-weight:800}
+    [data-testid="stAppViewContainer"]{background:#071426}.stApp,[data-testid="stMain"]{background:transparent}.stApp h1,.stApp h2,.stApp h3,.stApp p,.stApp label,.stApp [data-testid="stMarkdownContainer"]{color:#eaf4ff}.stCaption,[data-testid="stCaptionContainer"]{color:#9bb6d1!important}
+    div.stButton>button{border-radius:12px;border:1px solid #27608d;background:#12385d;color:#effaff;font-weight:700;transition:all .18s ease}div.stButton>button:hover{border-color:#43cfff;background:#155080;box-shadow:0 0 18px #25bfff33;color:white}
+    [data-testid="stMetric"]{background:#0d2744;border:1px solid #1e4b72;border-radius:15px;padding:12px}[data-testid="stMetricLabel"]{color:#9fc3e3!important}[data-testid="stMetricValue"]{color:#f3fbff!important}
+    </style>
+    """, unsafe_allow_html=True)
+
+    student_id=_user_key(user); username=str(user.get("username",""))
+    if not student_id:
+        st.error("Student profile ID is missing. Please sign out and sign in again."); return
+    try:
+        profile=_load_profile(supabase_client,student_id,username)
+    except Exception:
+        profile={"total_xp":0,"level":1}
+    lang_default=st.session_state.get("mp_language", "ગુજરાતી")
+    top_left,top_right=st.columns([5,1.35])
+    with top_left:
+        st.markdown("<div class='mp-eyebrow'>AB SCHOOL LOOP AI · COGNITIVE PLAY STUDIO</div><div class='mp-shell'><div class='mp-eyebrow'>MIND POWER / 2.0</div><h1>🧠 Enter Your Brain Arena</h1><p>Play curious challenges. Observe your performance. Build better learning habits.</p><span class='mp-pill'>SIX INTERACTIVE CHALLENGES</span></div>",unsafe_allow_html=True)
+    with top_right:
+        chosen=st.selectbox("Language / ભાષા",LANGS,index=LANGS.index(lang_default) if lang_default in LANGS else 0,key="mp_language_pick")
+        st.session_state["mp_language"]=chosen
+    lang=LANG_CODE[chosen]
+    view=st.radio("Mind Power",["home","games","report"],horizontal=True,index=["home","games","report"].index(st.session_state.get("mp_view","home")) if st.session_state.get("mp_view","home") in ["home","games","report"] else 0,format_func=lambda x:{"home":_t(lang,"home"),"games":_t(lang,"games"),"report":_t(lang,"report")}[x],key="mp_nav")
+    st.session_state["mp_view"]=view
+
+    try:
+        profile=_load_profile(supabase_client,student_id,username)
+        sessions=_load_sessions(supabase_client,student_id,limit=500)
+    except Exception as exc:
+        st.error("Mind Power database tables are not ready. Run mind_power_schema.sql in Supabase SQL Editor.")
+        st.caption(f"Database detail: {type(exc).__name__}"); return
+    xp=int(profile.get("total_xp",0)); level=int(profile.get("level",1)); level_xp=xp%100
+    m1,m2,m3=st.columns(3)
+    m1.metric(_t(lang,"xp"),xp); m2.metric(_t(lang,"level"),level); m3.metric("Next level",f"{100-level_xp} XP")
+    st.progress(level_xp/100,text=f"Level {level} progress · {level_xp}/100 XP")
+    st.caption(_t(lang,"xp_note"))
+
+    if view=="home":
+        st.markdown("## " + _t(lang,"games"))
+        cols=st.columns(3)
+        for i,(gid,title,icon,desc,gu_desc,hi_desc) in enumerate(GAMES):
+            with cols[i%3]:
+                translated_desc=gu_desc if lang=="gu" else hi_desc if lang=="hi" else desc
+                st.markdown(f"<div class='mp-card'><div class='ico'>{icon}</div><h3>{title}</h3><p>{translated_desc}</p><br><span class='mp-pill'>PLAY · PRACTICE · IMPROVE</span></div>",unsafe_allow_html=True)
+                if st.button(_t(lang,"play"),key=f"mp_open_{gid}",use_container_width=True):
+                    st.session_state["mp_game"]=gid; _set_view("games"); st.rerun()
+        st.markdown("### Recent activity")
+        if sessions:
+            recent=sessions[:5]
+            for row in recent:
+                title=next((g[1] for g in GAMES if g[0]==row.get("game_id")),row.get("game_id"))
+                st.write(f"**{title}** · {row.get('accuracy_percent',0)}% · +{row.get('xp_awarded',0)} XP")
         else:
-            st.error(f"Wrong! Correct answer: {question['answer']}")
-            st.session_state.mn_combo = 0
-        st.session_state.mn_question = None
-        if level >= 30:
-            st.session_state.mn_done = True
+            st.info(_t(lang,"no_data"))
+    elif view=="games":
+        gid=st.session_state.get("mp_game")
+        if not gid:
+            st.info("Choose a game from the home page.")
         else:
-            st.session_state.mn_level += 1
-        st.rerun()
-
-    if st.button("🏁 Finish Game & Save Report", key="mn_finish"):
-        st.session_state.mn_done = True
-        st.rerun()
-
-
-def report_page(user):
-    st.subheader("📊 MY MIND POWER REPORT")
-    rows = get_results(user["username"])
-    st.write(f"Student: **{user['full_name']}**  |  Login ID: **{user['username']}**")
-    if not rows:
-        st.info("હજુ કોઈ ગેમ રમાઈ નથી. ગેમ રમ્યા પછી તમારો રિપોર્ટ અહીં દેખાશે.")
-        return
-    total_score = sum(int(r.get("score", 0)) for r in rows)
-    total_correct = sum(int(r.get("correct", 0)) for r in rows)
-    total_questions = sum(int(r.get("total", 0)) for r in rows)
-    overall = round(total_correct / total_questions * 100, 1) if total_questions else 0
-    x, y, z = st.columns(3)
-    x.metric("Total Score", total_score)
-    y.metric("Overall Accuracy", f"{overall}%")
-    z.metric("Games Played", len(rows))
-    latest = {}
-    for row in rows:
-        if row["game"] not in latest:
-            latest[row["game"]] = row
-    st.markdown("### 🎯 Game-wise Performance")
-    for game in GAMES:
-        if game in latest:
-            r = latest[game]
-            st.write(f"**{game}** — Score: {r['score']} | Accuracy: {r['accuracy']}% | Level: {r['level_reached']}")
-            st.progress(min(float(r["accuracy"]) / 100, 1.0))
-        else:
-            st.write(f"**{game}** — Not played yet")
-    st.markdown("### 💡 Personal Suggestions")
-    for game in GAMES:
-        if game not in latest:
-            st.info(f"{game}: આ ગેમ હજુ રમાઈ નથી. એક વાર રમીને તમારી કુશળતા ચકાસો.")
-        elif float(latest[game]["accuracy"]) < 50:
-            st.info(f"{game}: આ ગેમમાં વધુ પ્રેક્ટિસ કરો અને ફરી પ્રયાસ કરો.")
-        elif float(latest[game]["accuracy"]) < 75:
-            st.info(f"{game}: સારી શરૂઆત! વધુ ચોકસાઈ માટે નિયમિત પ્રેક્ટિસ કરો.")
-        else:
-            st.success(f"{game}: ખૂબ સરસ પ્રદર્શન! હવે વધુ લેવલ અને ઝડપનો પડકાર લો.")
-    st.markdown("### 🧠 Overall Performance")
-    if overall >= 85: st.success("Excellent performance! તમે આ ગેમ્સમાં ખૂબ સારું પ્રદર્શન કર્યું છે.")
-    elif overall >= 65: st.info("Good performance. નિયમિત પ્રેક્ટિસથી તમે વધુ સુધારો કરી શકો છો.")
-    elif overall >= 45: st.warning("વધુ પ્રેક્ટિસથી સુધારો કરી શકાય છે. ઓછી Accuracy ધરાવતી ગેમથી શરૂઆત કરો.")
-    else: st.warning("હાલનો સ્કોર પ્રેક્ટિસની તક બતાવે છે. ધીમે ધીમે ફરી પ્રયાસ કરો.")
-    st.caption("આ રિપોર્ટ ગેમના જવાબો પર આધારિત છે; આ મેડિકલ અથવા IQ નિદાન નથી.")
-    st.markdown("### 📅 Complete Game History")
-    history = [{"Game": r["game"], "Score": r["score"], "Correct": f"{r['correct']}/{r['total']}",
-                "Accuracy": f"{r['accuracy']}%", "Level": r["level_reached"],
-                "Date": str(r["played_at"]).replace("T", " ")} for r in rows]
-    st.dataframe(history, use_container_width=True, hide_index=True)
-    csv_buffer = io.StringIO()
-    writer = csv.DictWriter(csv_buffer, fieldnames=list(history[0].keys()))
-    writer.writeheader(); writer.writerows(history)
-    st.download_button("⬇️ Download My Report (CSV)", csv_buffer.getvalue(),
-                       file_name=f"{user['username']}_mind_power_report.csv",
-                       mime="text/csv", key="mind_power_csv_report")
-
-def render_mind_power(user, supabase_client=None):
-    global _SUPABASE, _ACTIVE_USER
-    _SUPABASE, _ACTIVE_USER = supabase_client, dict(user)
-    if _SUPABASE is None:
-        st.error("Supabase connection is required for Mind Power. Results are not stored locally.")
-        return
-    if "mind_power_view" not in st.session_state:
-        st.session_state["mind_power_view"] = "dashboard"
-    st.markdown("# 🧠 MIND POWER GAMING")
-    st.caption("TRAIN YOUR BRAIN • IMPROVE YOUR MEMORY • CHALLENGE YOURSELF")
-    st.caption(f"Personal game profile: {user.get('full_name', 'Student')} · {user.get('username', '')}")
-    view = st.radio("Mind Power Navigation", ["Dashboard", "Play Games", "My Report"],
-        horizontal=True,
-        index=["dashboard", "games", "report"].index(st.session_state["mind_power_view"])
-        if st.session_state["mind_power_view"] in ["dashboard", "games", "report"] else 0,
-        key="mind_power_navigation")
-    st.session_state["mind_power_view"] = {"Dashboard":"dashboard", "Play Games":"games", "My Report":"report"}[view]
-    if st.session_state["mind_power_view"] == "dashboard":
-        st.markdown(f"## Welcome back, {user.get('full_name', 'Student')}! 👋")
-        st.write("તમારી યાદશક્તિ, ધ્યાન, ગણિત અને તાર્કિક વિચારશક્તિની પ્રેક્ટિસ શરૂ કરો.")
-        rows = get_results(user["username"])
-        st.metric("Games Played", len(rows))
-        st.markdown("### 🎮 Choose Your Challenge")
-        cards = [("🧠 WORD MEMORY GAME","શબ્દોનો ક્રમ યાદ રાખો."),
-                 ("🎨 COLOUR STRATEGY GAME","રંગ ઓળખવાની ઝડપ વધારો."),
-                 ("🧊 3D BRAIN ROTATOR","આકારોનું Rotation ઓળખો."),
-                 ("🕵️ DETECTIVE MIND","Clues પરથી રહસ્ય ઉકેલો."),
-                 ("🥷 MATH NINJA","ઝડપથી ગણિતના જવાબ આપો.")]
-        cols = st.columns(2)
-        for i, (name, desc) in enumerate(cards):
-            with cols[i % 2]:
-                with st.container(border=True):
-                    st.markdown(f"### {name}"); st.write(desc)
-        if st.button("🚀 Start Playing", key="mind_power_start"):
-            st.session_state["mind_power_view"] = "games"; st.rerun()
-    elif st.session_state["mind_power_view"] == "games":
-        game = st.selectbox("Select a game", GAMES, key="mind_power_game_select")
-        st.divider()
-        if game == "WORD MEMORY GAME": word_memory_game()
-        elif game == "COLOUR STRATEGY GAME": colour_game()
-        elif game == "3D BRAIN ROTATOR": brain_rotator()
-        elif game == "DETECTIVE MIND": detective_game()
-        elif game == "MATH NINJA": math_ninja()
+            game=next((g for g in GAMES if g[0]==gid),None)
+            if st.button("← " + _t(lang,"back"),key="mp_game_back"):
+                _set_view("home"); st.rerun()
+            if gid=="memory_flash": _memory_game(supabase_client,user,lang)
+            elif gid=="color_confusion": _colour_game(supabase_client,user,lang)
+            elif gid=="maths_ninja": _timed_mcq(supabase_client,user,lang,gid,"Maths Ninja","🥷",MATHS,seconds=10,question_count=10)
+            elif gid=="knowledge_storm": _timed_mcq(supabase_client,user,lang,gid,"Knowledge Storm","🌍",GK,seconds=12,question_count=10)
+            elif gid=="brain_builder": _timed_mcq(supabase_client,user,lang,gid,"Brain Builder","🧩",LOGIC,seconds=12,question_count=8)
+            elif gid=="picture_detective": _picture_game(supabase_client,user,lang)
     else:
-        report_page(user)
+        _render_report(supabase_client,user,student_id,lang)
