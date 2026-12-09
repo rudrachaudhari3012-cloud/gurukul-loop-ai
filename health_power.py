@@ -11,6 +11,10 @@ import math
 import random
 import struct
 import wave
+import os
+import json
+import urllib.request
+import urllib.error
 import streamlit as st
 import pandas as pd
 
@@ -134,6 +138,110 @@ MIND_QUESTIONS = [
 
 
 
+
+
+
+def _groq_api_key():
+    """Read the Groq key from Streamlit secrets or the environment; never display it."""
+    try:
+        key = st.secrets.get("GROQ_API_KEY", "")
+    except Exception:
+        key = ""
+    return str(key or os.getenv("GROQ_API_KEY", "")).strip()
+
+
+def _mind_history_summary(history):
+    """Summarise prior practice records without treating them as an IQ measure."""
+    categories = {
+        "Logic": "logic_score",
+        "Pattern Recognition": "pattern_score",
+        "Memory": "memory_score",
+        "Reasoning": "reasoning_score",
+    }
+    summary = {"attempts": 0, "category_averages": {}, "latest": {}}
+    if history is None or history.empty:
+        return summary
+    summary["attempts"] = int(len(history))
+    for label, column in categories.items():
+        if column in history.columns:
+            values = pd.to_numeric(history[column], errors="coerce").dropna()
+            if not values.empty:
+                summary["category_averages"][label] = round(float(values.head(10).mean()), 2)
+                summary["latest"][label] = int(values.iloc[0])
+    return summary
+
+
+def _generate_mind_questions(history):
+    """Ask Groq for a fresh balanced practice quiz, adapting gently to past results."""
+    api_key = _groq_api_key()
+    if not api_key:
+        # Safe offline fallback: preserve the quiz functionality if Groq is unavailable.
+        fallback = [
+            {"category": c, "question": q, "options": list(opts), "answer_index": int(correct)}
+            for c, q, opts, correct in MIND_QUESTIONS
+        ]
+        random.shuffle(fallback)
+        return fallback, "Offline question bank (Groq key not configured)"
+
+    profile = _mind_history_summary(history)
+    prompt = f"""Create a fresh educational reasoning practice quiz for a school student.
+Use this previous practice history only to choose a suitable level and focus: {json.dumps(profile)}
+Return exactly 16 NEW questions, 4 in each category: Logic, Pattern Recognition, Memory, Reasoning.
+Adapt difficulty gently: categories with lower recent average should get clear foundational questions;
+categories with higher recent average can get moderately more challenging questions. Do not label
+the student as intelligent/unintelligent and do not estimate IQ. Do not repeat common examples.
+Each question must have exactly four distinct options and exactly one correct answer.
+For Memory questions, include all information needed in the question itself (no hidden timed recall).
+Return ONLY valid JSON in this exact shape:
+{{"questions":[{{"category":"Logic","question":"...","options":["...","...","...","..."],"answer_index":0}}]}}
+answer_index is zero-based. Use age-appropriate, non-sensitive school-level content."""
+    body = {
+        "model": os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        "temperature": 0.85,
+        "max_tokens": 5000,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": "You create accurate, original, age-appropriate educational practice questions. Follow the requested JSON schema exactly."},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    request = urllib.request.Request(
+        "https://api.groq.com/openai/v1/chat/completions",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=45) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        content = payload["choices"][0]["message"]["content"]
+        generated = json.loads(content)
+        questions = generated.get("questions", [])
+        allowed = {"Logic", "Pattern Recognition", "Memory", "Reasoning"}
+        valid = []
+        for item in questions:
+            category = str(item.get("category", "")).strip()
+            question = str(item.get("question", "")).strip()
+            options = item.get("options")
+            answer_index = item.get("answer_index")
+            if (category in allowed and question and isinstance(options, list) and len(options) == 4
+                    and all(isinstance(x, str) and x.strip() for x in options)
+                    and isinstance(answer_index, int) and 0 <= answer_index < 4):
+                valid.append({"category": category, "question": question,
+                              "options": [x.strip() for x in options],
+                              "answer_index": answer_index})
+        counts = {category: sum(q["category"] == category for q in valid) for category in allowed}
+        if len(valid) != 16 or any(counts[c] != 4 for c in allowed):
+            raise ValueError("Groq returned an incomplete or invalid quiz")
+        return valid, "Fresh questions generated by Groq AI"
+    except Exception as exc:
+        # Keep the test usable if the API is temporarily unavailable.
+        fallback = [
+            {"category": c, "question": q, "options": list(opts), "answer_index": int(correct)}
+            for c, q, opts, correct in MIND_QUESTIONS
+        ]
+        random.shuffle(fallback)
+        return fallback, f"Offline question bank (Groq temporarily unavailable: {type(exc).__name__})"
 
 
 def _make_insights(activity, sleep, food, bmi, music, mind):
@@ -287,6 +395,7 @@ def render_health_power(st, student_id=None, supabase_client=None):
     bmi = _recent(sid, "bmi_logs", "log_date, age, height_cm, weight_kg, bmi")
     music = _recent(sid, "music_logs", "log_date, sound_type, duration_minutes")
     mind = _recent(sid, "mind_skill_logs", "log_date, logic_score, pattern_score, memory_score, reasoning_score, total_score, total_questions", order="log_date DESC, id DESC")
+    mind_history = _recent(sid, "mind_skill_logs", "log_date, logic_score, pattern_score, memory_score, reasoning_score, total_score, total_questions", days=3650, order="log_date DESC, id DESC")
     activity_total = int(activity.minutes.sum()) if not activity.empty else 0
     sleep_avg = float(sleep.duration.mean()) if not sleep.empty else None
     m1,m2,m3,m4 = st.columns(4)
@@ -425,48 +534,102 @@ def render_health_power(st, student_id=None, supabase_client=None):
 
     # Mind Skills
     with tabs[5]:
-        st.subheader("🧠 Mind Skills & Intelligence Practice Test")
-        st.caption("16 original practice questions: Logic, Pattern Recognition, Memory and Reasoning. Not a standardized IQ test.")
-        if "hp_mind_attempt" not in st.session_state: st.session_state.hp_mind_attempt = 0
+        st.subheader("🧠 Mind Skills Practice Test")
+        st.caption("A fresh 16-question practice set is generated for each attempt. Results show practice progress only; they are not an IQ score or a measure of intelligence.")
+        if "hp_mind_attempt" not in st.session_state:
+            st.session_state.hp_mind_attempt = 0
         attempt = st.session_state.hp_mind_attempt
         already_saved = st.session_state.get("hp_mind_saved_attempt") == attempt
-        with st.form("hp_mind_test_form"):
-            answers=[]
-            for i,(cat,q,opts,correct) in enumerate(MIND_QUESTIONS):
-                st.markdown(f"**Q{i+1}. ({cat}) {q}**")
-                answers.append(st.selectbox("Choose an answer", options=opts, index=None, placeholder="Select an answer", key=f"hp_mind_answer_{attempt}_{i}", label_visibility="collapsed"))
-            submit_test=st.form_submit_button("Submit Practice Test",use_container_width=True,disabled=already_saved)
+
+        # Generate once per attempt; retain questions across Streamlit reruns.
+        question_key = f"hp_mind_questions_{sid}"
+        source_key = f"hp_mind_question_source_{sid}"
+        attempt_key = f"hp_mind_questions_attempt_{sid}"
+        if st.session_state.get(attempt_key) != attempt or question_key not in st.session_state:
+            with st.spinner("Preparing your new Mind Skills quiz..."):
+                generated_questions, generated_source = _generate_mind_questions(mind_history)
+            st.session_state[question_key] = generated_questions
+            st.session_state[source_key] = generated_source
+            st.session_state[attempt_key] = attempt
+        quiz_questions = st.session_state[question_key]
+        st.caption(st.session_state.get(source_key, "Practice questions"))
+
+        history_profile = _mind_history_summary(mind_history)
+        if history_profile["attempts"]:
+            st.info(f"Your quiz level is selected using {history_profile['attempts']} previous saved attempt(s). The category-wise history helps choose what to practise next.")
+        else:
+            st.info("This is your starting practice attempt. Future quizzes will use your saved results to adjust question difficulty.")
+
+        with st.form(f"hp_mind_test_form_{sid}_{attempt}"):
+            answers = []
+            for i, item in enumerate(quiz_questions):
+                st.markdown(f"**Q{i+1}. ({item['category']}) {item['question']}**")
+                answers.append(st.selectbox(
+                    "Choose an answer", options=item["options"], index=None,
+                    placeholder="Select an answer", key=f"hp_mind_answer_{sid}_{attempt}_{i}",
+                    label_visibility="collapsed"
+                ))
+            submit_test = st.form_submit_button("Submit Practice Test", use_container_width=True, disabled=already_saved)
+
         if submit_test:
-            if any(a is None for a in answers):
+            if any(answer is None for answer in answers):
                 st.warning("Please select answers for all 16 questions before submitting.")
             else:
-                scores={"Logic":0,"Pattern Recognition":0,"Memory":0,"Reasoning":0}
-                for a,(cat,q,question_options,correct) in zip(answers,MIND_QUESTIONS):
-                    if question_options.index(a)==correct: scores[cat]+=1
-                total=sum(scores.values())
-                st.session_state.hp_mind_result={"scores":scores,"total":total,"answers":answers}
-                st.session_state.hp_mind_saved_attempt=attempt
-                _insert("mind_skill_logs", {"student_id":sid,"log_date":today,"logic_score":scores["Logic"],"pattern_score":scores["Pattern Recognition"],"memory_score":scores["Memory"],"reasoning_score":scores["Reasoning"],"total_score":total,"total_questions":16,"created_at":datetime.now().isoformat(timespec="seconds")})
-        result=st.session_state.get("hp_mind_result")
-        if result:
-            st.markdown("### Practice Result & Learning Profile")
-            st.metric("Correct Answers",f"{result['total']}/16",f"{result['total']/16*100:.0f}%")
-            cols=st.columns(4)
-            for col,(cat,score) in zip(cols,result["scores"].items()): col.metric(cat,f"{score}/4")
-            profile, focus, tips = _mind_practice_profile(result["total"], result["scores"])
-            st.markdown(f"**Practice profile:** {profile}")
-            st.markdown("#### Suggestions")
-            st.markdown(f"• {focus}")
-            for cat, score in result["scores"].items():
-                st.markdown(f"• **{cat} ({score}/4):** {tips[cat]}")
-            st.caption("This is a short learning practice quiz. It does not measure IQ or determine intelligence.")
-            if st.button("Start a new practice attempt",key="hp_new_mind_attempt"):
-                st.session_state.hp_mind_attempt = attempt + 1
-                st.session_state.pop("hp_mind_result",None)
+                scores = {"Logic": 0, "Pattern Recognition": 0, "Memory": 0, "Reasoning": 0}
+                for answer, item in zip(answers, quiz_questions):
+                    if item["options"].index(answer) == item["answer_index"]:
+                        scores[item["category"]] += 1
+                total = sum(scores.values())
+                st.session_state.hp_mind_result = {"scores": scores, "total": total, "answers": answers}
+                st.session_state.hp_mind_saved_attempt = attempt
+                _insert("mind_skill_logs", {
+                    "student_id": sid, "log_date": today,
+                    "logic_score": scores["Logic"],
+                    "pattern_score": scores["Pattern Recognition"],
+                    "memory_score": scores["Memory"],
+                    "reasoning_score": scores["Reasoning"],
+                    "total_score": total, "total_questions": len(quiz_questions),
+                    "created_at": datetime.now().isoformat(timespec="seconds")
+                })
                 st.rerun()
-        if not mind.empty:
-            st.markdown("#### Previous attempts")
-            st.dataframe(mind.rename(columns={"log_date":"Date","logic_score":"Logic /4","pattern_score":"Patterns /4","memory_score":"Memory /4","reasoning_score":"Reasoning /4","total_score":"Total /16","total_questions":"Questions"}),use_container_width=True,hide_index=True)
+
+        result = st.session_state.get("hp_mind_result")
+        if result and st.session_state.get("hp_mind_saved_attempt") == attempt:
+            st.markdown("### Your Practice Result")
+            st.metric("Correct Answers", f"{result['total']}/16", f"{result['total']/16*100:.0f}%")
+            cols = st.columns(4)
+            for col, (category, score) in zip(cols, result["scores"].items()):
+                col.metric(category, f"{score}/4")
+            st.markdown("#### What to practise next")
+            tips = {
+                "Logic": "Try short deduction puzzles and explain each step in your own words.",
+                "Pattern Recognition": "Practise number, letter and shape patterns; describe the rule you notice.",
+                "Memory": "Try short recall exercises and review information after a break.",
+                "Reasoning": "Work through everyday maths and explain why each answer makes sense.",
+            }
+            weakest = min(result["scores"], key=result["scores"].get)
+            st.info(f"Suggested focus: {weakest}. {tips[weakest]}")
+            for category, score in result["scores"].items():
+                st.write(f"**{category}: {score}/4** — {tips[category]}")
+            st.caption("This result reflects only this practice set. It does not measure IQ, intelligence, or a person's overall ability.")
+
+        if not mind_history.empty:
+            st.markdown("#### Previous practice progress")
+            recent_history = mind_history.head(10).copy()
+            recent_history["total_score"] = pd.to_numeric(recent_history["total_score"], errors="coerce")
+            st.line_chart(recent_history.iloc[::-1].set_index("log_date")[["total_score"]])
+            st.dataframe(recent_history.rename(columns={
+                "log_date": "Date", "logic_score": "Logic /4",
+                "pattern_score": "Patterns /4", "memory_score": "Memory /4",
+                "reasoning_score": "Reasoning /4", "total_score": "Total /16",
+                "total_questions": "Questions"
+            }), use_container_width=True, hide_index=True)
+
+        if already_saved:
+            if st.button("Generate a New Quiz", key=f"hp_new_mind_attempt_{sid}", use_container_width=True):
+                st.session_state.hp_mind_attempt = attempt + 1
+                st.session_state.pop("hp_mind_result", None)
+                st.rerun()
 
 
     # AI Insights
