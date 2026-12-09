@@ -130,8 +130,19 @@ def _user_key(user: dict) -> str:
 
 
 def _set_view(view: str):
+    # Update the radio widget key only from a Streamlit callback, before
+    # the next script run creates the widget.
     st.session_state["mp_view"] = view
     st.session_state["mp_nav"] = view
+
+
+def _open_game(gid: str):
+    st.session_state["mp_game"] = gid
+    _set_view("games")
+
+
+def _back_to_home():
+    _set_view("home")
 
 
 def _load_profile(sb, student_id: str, username: str) -> dict:
@@ -729,8 +740,10 @@ def render_mind_power(user: dict, supabase_client=None):
             with cols[i%3]:
                 translated_desc=gu_desc if lang=="gu" else hi_desc if lang=="hi" else desc
                 st.markdown(f"<div class='mp-card'><div class='ico'>{icon}</div><h3>{title}</h3><p>{translated_desc}</p><br><span class='mp-pill'>PLAY · PRACTICE · IMPROVE</span></div>",unsafe_allow_html=True)
-                if st.button(_t(lang,"play"),key=f"mp_open_{gid}",use_container_width=True):
-                    st.session_state["mp_game"]=gid; _set_view("games"); st.rerun()
+                st.button(
+                    _t(lang,"play"), key=f"mp_open_{gid}", use_container_width=True,
+                    on_click=_open_game, args=(gid,)
+                )
         st.markdown("### Recent activity")
         if sessions:
             recent=sessions[:5]
@@ -745,8 +758,7 @@ def render_mind_power(user: dict, supabase_client=None):
             st.info("Choose a game from the home page.")
         else:
             game=next((g for g in GAMES if g[0]==gid),None)
-            if st.button("← " + _t(lang,"back"),key="mp_game_back"):
-                _set_view("home"); st.rerun()
+            st.button("← " + _t(lang,"back"), key="mp_game_back", on_click=_back_to_home)
             if gid=="memory_flash": _memory_game(supabase_client,user,lang)
             elif gid=="color_confusion": _colour_game(supabase_client,user,lang)
             elif gid=="maths_ninja": _timed_mcq(supabase_client,user,lang,gid,"Maths Ninja","🥷",MATHS,seconds=10,question_count=10)
