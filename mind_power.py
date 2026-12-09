@@ -661,6 +661,20 @@ def render_mind_power(user: dict, supabase_client=None):
       -webkit-text-fill-color: #000000 !important;
       text-shadow: 0 0 2px #ffffff, 0 0 5px #ffffffcc !important;
     }
+    /* Empty-state/info messages and radio-option text: black as requested. */
+    .stApp [data-testid="stAlert"] p,
+    .stApp [data-testid="stAlert"] span,
+    .stApp [data-testid="stAlert"] div,
+    .stApp [data-testid="stRadio"] label,
+    .stApp [data-testid="stRadio"] label p,
+    .stApp [data-testid="stRadio"] label span,
+    .stApp [role="radiogroup"] label,
+    .stApp [role="radiogroup"] label p,
+    .stApp [role="radiogroup"] label span {
+      color: #000000 !important;
+      -webkit-text-fill-color: #000000 !important;
+      text-shadow: 0 0 2px #ffffff, 0 0 5px #ffffffcc !important;
+    }
     .stApp [data-testid="stMetricValue"] {
       background-image: linear-gradient(90deg,#00e5ff,#a855f7,#ff4fd8,#00e5ff) !important;
       background-size: 240% 100% !important;
