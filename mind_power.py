@@ -594,20 +594,31 @@ def render_mind_power(user: dict, supabase_client=None):
 
     st.markdown("""
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800;900&family=Rajdhani:wght@400;500;600;700&family=Noto+Sans+Gujarati:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700;800&display=swap');
     /* NEUROVERSE — neural gaming lab: violet, cyan and magenta */
     .mp-shell{background:radial-gradient(ellipse at 82% 5%,#4a1d75 0%,#21133f 34%,#100d25 72%,#090817 100%);border:1px solid #7545a8;border-radius:28px;padding:28px;color:#fff7ff;margin-bottom:20px;box-shadow:0 18px 60px #080514aa,0 0 34px #9b4dff22;font-family:Inter,sans-serif;position:relative;overflow:hidden}
     .mp-shell:after{content:' ';position:absolute;width:260px;height:260px;border:1px solid #bd79ff55;border-radius:50%;right:-95px;top:-135px;box-shadow:0 0 0 24px #a855f711,0 0 0 50px #22d3ee0a;pointer-events:none}
     .mp-shell h1,.mp-shell h2,.mp-shell p{color:#fff7ff!important}.mp-shell h1{font-size:2.15rem;font-weight:900;margin:5px 0;letter-spacing:-.7px}.mp-shell p{color:#d7c8f2!important}
     .mp-eyebrow{font-size:.72rem;letter-spacing:2.4px;color:#61e8ff;font-weight:900;text-transform:uppercase}.mp-game-head{display:flex;gap:16px;align-items:center;background:linear-gradient(115deg,#25143f,#39205a 58%,#183b55);border:1px solid #8957b8;padding:18px;border-radius:20px;margin:12px 0 20px;box-shadow:inset 0 1px #ffffff12,0 10px 28px #08051588}.mp-game-icon{font-size:2.4rem;background:linear-gradient(145deg,#6e35a6,#164b68);border:1px solid #a87ad0;border-radius:17px;padding:12px;box-shadow:0 0 22px #a855f755}.mp-game-head h2{color:#fff7ff;margin:0;font-size:1.55rem}.mp-game-head p{color:#d1c1eb;margin:3px 0 0}.mp-question{background:linear-gradient(120deg,#24183f,#172d43);border:1px solid #7650a4;color:#fff8ff;border-radius:18px;padding:20px;font-size:1.25rem;font-weight:750;margin:14px 0;box-shadow:0 8px 25px #07051266}.mp-stroop{text-align:center;font-size:3.6rem;font-weight:900;letter-spacing:4px;text-shadow:0 0 24px currentColor;padding:20px}.mp-word-grid{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;padding:24px;background:linear-gradient(135deg,#21143b,#142b40);border:1px solid #7650a4;border-radius:20px;box-shadow:inset 0 1px #ffffff12}.mp-word-grid span{background:linear-gradient(145deg,#63359a,#17465c);border:1px solid #9c70c5;color:#fff;padding:14px 18px;border-radius:14px;font-size:1.2rem;font-weight:800;box-shadow:0 5px 18px #07051277}.mp-picture{width:100%;border-radius:18px;border:1px solid #8a5bb5;box-shadow:0 12px 35px #02010c}.mp-card{background:linear-gradient(145deg,#281642,#182d43 72%,#173b49);border:1px solid #64458c;border-radius:20px;padding:18px;min-height:145px;box-shadow:0 10px 26px #05040e77;transition:transform .18s ease,border-color .18s ease}.mp-card:hover{transform:translateY(-3px);border-color:#51dff2;box-shadow:0 12px 30px #4e1b7b55}.mp-card .ico{font-size:1.8rem;filter:drop-shadow(0 0 8px #b46bff88)}.mp-card h3{color:#fff7ff!important;font-size:1.02rem;margin:8px 0 3px}.mp-card p{color:#d0c3e6!important;font-size:.85rem;margin:0}.mp-pill{display:inline-block;background:linear-gradient(90deg,#553080,#16495b);border:1px solid #8b65b3;color:#8ef0ff;padding:5px 10px;border-radius:30px;font-size:.72rem;font-weight:900;letter-spacing:.5px}
-    /* Force the actual Streamlit content surfaces dark (not only the game cards). */
-    html,body,.stApp,[data-testid="stAppViewContainer"],section[data-testid="stMain"],
-    [data-testid="stMain"], [data-testid="stMainBlockContainer"], section.main,
-    .main,.block-container {
-      background:radial-gradient(ellipse at 12% 0%,#30204f 0%,#17112d 42%,#0d0b1c 78%,#080713 100%) !important;
-      color:#F7F2FF !important;
+    /* NEUROVERSE typography upgrade only — preserve the app's existing page background. */
+    .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea,
+    .stApp [data-testid="stMarkdownContainer"], .stApp [data-testid="stWidgetLabel"] {
+      font-family:'Rajdhani','Noto Sans Gujarati','Noto Sans Devanagari',sans-serif !important;
+      font-weight:600;
+      letter-spacing:.15px;
     }
-    [data-testid="stHeader"]{background:rgba(13,10,28,.96)!important}
+    .stApp h1, .stApp h2, .stApp h3, .stApp h4,
+    .mp-shell h1, .mp-game-head h2, .mp-card h3 {
+      font-family:'Orbitron','Noto Sans Gujarati','Noto Sans Devanagari',sans-serif !important;
+      font-weight:800 !important;
+      letter-spacing:.35px;
+    }
+    .mp-shell h1{font-size:clamp(1.55rem,3vw,2.25rem);text-shadow:0 0 18px #b66cff66,0 0 30px #22d3ee22}
+    .mp-eyebrow{font-family:'Orbitron','Noto Sans Gujarati',sans-serif!important;letter-spacing:1.6px}
+    .mp-game-head h2{letter-spacing:.25px;text-shadow:0 0 14px #9b5cff55}
+    .mp-card h3{letter-spacing:.15px}
+    .mp-question{font-family:'Rajdhani','Noto Sans Gujarati','Noto Sans Devanagari',sans-serif!important;font-weight:700}
+    .mp-pill{font-family:'Rajdhani','Noto Sans Gujarati','Noto Sans Devanagari',sans-serif!important;font-weight:800;letter-spacing:.7px}
     [data-testid="stMainBlockContainer"]{padding-top:2rem!important}
     .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp label,
     .stApp [data-testid="stMarkdownContainer"],.stApp [data-testid="stWidgetLabel"],
