@@ -159,6 +159,67 @@ def _make_insights(activity, sleep, food, bmi, music, mind):
 
 
 
+def _activity_next_steps(activity):
+    """Create transparent, supportive next-step suggestions from saved activity logs."""
+    if activity is None or activity.empty:
+        return [
+            "Save your first activity record to receive suggestions based on your own routine.",
+            "Start with an activity you enjoy, such as walking, cycling, stretching, dance, or a sport.",
+            "Begin comfortably and take breaks whenever needed."
+        ]
+
+    frame = activity.copy()
+    if "minutes" in frame.columns:
+        frame["minutes"] = pd.to_numeric(frame["minutes"], errors="coerce").fillna(0)
+    else:
+        frame["minutes"] = 0
+
+    total = int(frame["minutes"].sum())
+    count = len(frame)
+    suggestions = []
+
+    if total < 60:
+        suggestions.append(
+            f"You have saved {total} minutes across {count} activity record(s) in the last 7 days. "
+            "If it feels comfortable, try adding a short session of an activity you enjoy on another day."
+        )
+    elif total < 150:
+        suggestions.append(
+            f"You have saved {total} activity minutes this week. Keep a comfortable routine and try a different enjoyable activity for variety."
+        )
+    else:
+        suggestions.append(
+            f"You have saved {total} activity minutes this week. Keep listening to your body; variety, recovery, and rest days are important too."
+        )
+
+    if "activity" in frame.columns:
+        kinds = frame["activity"].dropna().astype(str)
+        if not kinds.empty:
+            common = kinds.value_counts()
+            favourite = common.index[0]
+            suggestions.append(
+                f"Your most-recorded activity is {favourite}. You can continue it if you enjoy it, or gently try another option such as stretching, cycling, dance, or a sport."
+            )
+            if len(common) == 1:
+                suggestions.append(
+                    "Your saved records show one activity type so far. Trying different enjoyable movements can help add variety."
+                )
+
+    if "outdoor" in frame.columns:
+        outdoor_values = pd.to_numeric(frame["outdoor"], errors="coerce").fillna(0)
+        if len(outdoor_values) and int(outdoor_values.sum()) == 0:
+            suggestions.append(
+                "No outdoor activity is marked in these records. If it is safe and convenient, you could try a short outdoor walk or game."
+            )
+        elif len(outdoor_values) and int(outdoor_values.sum()) > 0:
+            suggestions.append(
+                "You have recorded outdoor movement too. Choose a safe place, suitable weather, and comfortable conditions."
+            )
+
+    suggestions.append("Do not try to make up missed activity all at once. Comfort, enjoyment, and regular rest matter.")
+    return suggestions
+
+
 def _bmi_growth_report(age):
     """Safe, non-diagnostic age-context and supportive steps."""
     age = int(age)
@@ -242,7 +303,7 @@ def render_health_power(st, student_id=None, supabase_client=None):
         st.write("Record your daily movement. No sensor is needed.")
         with st.form("hp_activity_form", clear_on_submit=True):
             d = st.date_input("Activity date", date.today(), key="hp_act_date")
-            kind = st.segmented_control("Choose activity", ["Walking", "Cycling", "Outdoor play", "Stretching", "Dance", "Yoga", "Sports", "Other"], key="hp_act_kind", default="Walking")
+            kind = st.selectbox("Choose activity", ["Walking", "Cycling", "Outdoor play", "Stretching", "Dance", "Yoga", "Sports", "Other"], key="hp_act_kind", index=0)
             mins = st.number_input("Duration (minutes)", 1, 300, 15, 5, key="hp_act_mins")
             outdoors = st.checkbox("Outdoor activity", key="hp_act_out")
             submit = st.form_submit_button("Save Activity", use_container_width=True)
@@ -253,6 +314,11 @@ def render_health_power(st, student_id=None, supabase_client=None):
             st.dataframe(activity.rename(columns={"log_date":"Date","activity":"Activity","minutes":"Minutes","outdoor":"Outdoor"}), use_container_width=True, hide_index=True)
             st.bar_chart(activity.groupby("log_date").minutes.sum())
         else: st.info("No activity records yet. Add one above.")
+
+        st.markdown("### ✨ Your Next Activity Suggestions")
+        st.caption("Suggestions are generated from your saved activity records from the last 7 days.")
+        for suggestion in _activity_next_steps(activity):
+            st.info(suggestion)
 
     # Sleep
     with tabs[1]:
@@ -279,12 +345,12 @@ def render_health_power(st, student_id=None, supabase_client=None):
     # Smart Food
     with tabs[2]:
         st.subheader("🥗 Smart Food Learning")
-        selected = st.segmented_control("Explore food category", list(FOOD_LIBRARY), key="hp_food_select", default=list(FOOD_LIBRARY)[0])
+        selected = st.selectbox("Explore food category", list(FOOD_LIBRARY), key="hp_food_select", index=0)
         group, detail, tip = FOOD_LIBRARY[selected]
         st.markdown(f"### {selected}"); st.info(f"**Nutrient group:** {group}\n\n{detail}\n\n**Learning tip:** {tip}")
         with st.form("hp_food_form", clear_on_submit=True):
             fd = st.date_input("Entry date", date.today(), key="hp_food_date")
-            meal = st.segmented_control("Meal", ["Breakfast","Lunch","Snack","Dinner"], key="hp_food_meal", default="Breakfast")
+            meal = st.selectbox("Meal", ["Breakfast","Lunch","Snack","Dinner"], key="hp_food_meal", index=0)
             note = st.text_input("Optional learning note", max_chars=300, key="hp_food_note")
             sf = st.form_submit_button("Save Food Learning", use_container_width=True)
             if sf:
@@ -329,7 +395,7 @@ def render_health_power(st, student_id=None, supabase_client=None):
         sound_options = {"Calm Ambient":"memory_booster_ambient.wav", "Soft Nature":"soft_nature.wav", "Focus Background":"focus_background.wav"}
         available = {label: ASSETS_DIR / fname for label,fname in sound_options.items() if (ASSETS_DIR/fname).is_file()}
         if available:
-            chosen = st.segmented_control("Choose your audio", list(available), key="hp_music_sound", default=list(available)[0])
+            chosen = st.selectbox("Choose your audio", list(available), key="hp_music_sound", index=0)
             st.audio(str(available[chosen]))
             st.caption("Use a comfortable volume and take breaks. Start a session before listening, then finish it to save the elapsed time to your report.")
             music_session_key = f"hp_music_session_{sid}"
@@ -368,7 +434,7 @@ def render_health_power(st, student_id=None, supabase_client=None):
             answers=[]
             for i,(cat,q,opts,correct) in enumerate(MIND_QUESTIONS):
                 st.markdown(f"**Q{i+1}. ({cat}) {q}**")
-                answers.append(st.segmented_control("Choose an answer", options=opts, key=f"hp_mind_answer_{attempt}_{i}", label_visibility="collapsed"))
+                answers.append(st.selectbox("Choose an answer", options=opts, index=None, placeholder="Select an answer", key=f"hp_mind_answer_{attempt}_{i}", label_visibility="collapsed"))
             submit_test=st.form_submit_button("Submit Practice Test",use_container_width=True,disabled=already_saved)
         if submit_test:
             if any(a is None for a in answers):
@@ -409,6 +475,9 @@ def render_health_power(st, student_id=None, supabase_client=None):
         st.write("Transparent rule-based insights from your own recent records (not a trained ML model).")
         for heading,message in _make_insights(activity,sleep,food,bmi,music,mind):
             st.markdown(f"**{heading}**"); st.info(message)
+        st.markdown("### 🏃 What should you do next?")
+        for suggestion in _activity_next_steps(activity):
+            st.info(suggestion)
         st.caption("Suggestions are educational and non-diagnostic. Only the current student's records are used.")
 
     # Growth Report - last tab
