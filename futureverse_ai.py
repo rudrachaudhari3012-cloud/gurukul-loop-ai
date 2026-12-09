@@ -117,14 +117,6 @@ UNIVERSES: list[dict[str, Any]] = [
 ]
 UNIVERSE_BY_KEY = {item["key"]: item for item in UNIVERSES}
 
-MISSIONS = [
-    {"key": "mission_subject_map", "title": "Map one subject connection", "detail": "Choose one universe and identify two school subjects connected to it.", "xp": 20},
-    {"key": "mission_skill_practice", "title": "Try a 20-minute skill session", "detail": "Practise one beginner skill such as coding, drawing a diagram or analysing data.", "xp": 20},
-    {"key": "mission_question", "title": "Write three curiosity questions", "detail": "Write three questions you would like to investigate about a chosen field.", "xp": 20},
-    {"key": "mission_project_sketch", "title": "Sketch a mini-project", "detail": "Create a small project outline with a problem, materials and expected learning.", "xp": 20},
-    {"key": "mission_explain", "title": "Explain one concept", "detail": "Explain a concept you learned to a classmate, teacher or family member.", "xp": 20},
-    {"key": "mission_reflect", "title": "Reflect on your exploration", "detail": "Write what you enjoyed, what was difficult and what you want to explore next.", "xp": 20},
-]
 
 
 def _now() -> str:
@@ -386,33 +378,6 @@ def _save_scenario(client: Any, student_id: int, first: str, second: str, scenar
     }).execute()
 
 
-def _load_mission_progress(client: Any, student_id: int) -> dict[str, dict]:
-    rows = (client.table("futureverse_mission_progress").select("*").eq("student_id", student_id)
-            .limit(100).execute().data or [])
-    return {str(r.get("mission_key")): r for r in rows}
-
-
-def _save_mission_progress(client: Any, student_id: int, mission_key: str, completed: bool) -> None:
-    client.table("futureverse_mission_progress").upsert({
-        "student_id": student_id, "mission_key": mission_key,
-        "status": "completed" if completed else "pending",
-        "completed_at": _now() if completed else None, "updated_at": _now(),
-    }, on_conflict="student_id,mission_key").execute()
-
-
-def _load_projects(client: Any, student_id: int) -> list[dict]:
-    return (client.table("futureverse_projects").select("*").eq("student_id", student_id)
-            .order("created_at", desc=True).limit(50).execute().data or [])
-
-
-def _save_project(client: Any, student_id: int, universe_key: str, project: dict) -> None:
-    client.table("futureverse_projects").insert({
-        "student_id": student_id, "universe_key": universe_key,
-        "title": _safe_text(project.get("title"), 160),
-        "description": _safe_text(project.get("description"), 1200),
-        "status": "planned", "created_at": _now(), "updated_at": _now(),
-    }).execute()
-
 
 def _scenario_fallback(first: dict, second: dict, evidence: dict) -> dict:
     summary = _academic_summary(evidence)
@@ -454,29 +419,47 @@ def _simulate_paths(first: dict, second: dict, evidence: dict, focus: str) -> di
 
 
 def _mentor_answer(question: str, evidence: dict, universe: dict | None, pathways: list[dict], history: list[dict]) -> str:
+    """Answer only the student's current question, using verified student records where relevant."""
     context = {
-        "grade": evidence.get("grade"), "academic_summary": _academic_summary(evidence),
-        "selected_universe": {k: universe.get(k) for k in ("title", "field", "overview", "subjects", "skills")} if universe else None,
-        "pathways": [{"title": p.get("title"), "field": p.get("field"), "why_consider": p.get("why_consider")} for p in pathways[:4]],
+        "class": evidence.get("grade"),
+        "recorded_subject_averages": _academic_summary(evidence).get("subject_average_percent", {}),
+        "recent_quiz_records": evidence.get("quiz_results", [])[:20],
+        "school_exam_records": evidence.get("school_marks", [])[:20],
+        "learning_activity_records": evidence.get("learning_events", [])[:20],
+        "optional_interests": (evidence.get("profile") or {}).get("interests", []),
+        "optional_learning_goals": _safe_text((evidence.get("profile") or {}).get("goals"), 400),
+        "currently_selected_field": {k: universe.get(k) for k in ("title", "field", "overview", "subjects", "skills")} if universe else None,
     }
     if Groq is not None and _secret("GROQ_API_KEY"):
-        system = "You are FUTUREVERSE AI Mentor, a friendly and careful education exploration guide for a school student. Explain in clear language. Do not label intelligence or personality. Never guarantee careers, salary, admission or scholarships. Do not ask for sensitive personal information. For changing eligibility, dates, fees and admissions, direct the student to official sources and a teacher/guardian."
-        messages = [{"role": "system", "content": system + "\nCONTEXT: " + json.dumps(context, ensure_ascii=False, default=str)[:10000]}]
-        for item in history[-8:]:
+        system = """You are FUTUREVERSE AI, a detailed but focused education and future-learning guide for a school student.
+Answer ONLY the exact question the student just asked. Do not introduce unrelated career fields, missions, innovation labs, activities, projects, or extra recommendations unless the question asks for them.
+Use the student's actual recorded marks, quiz results, class and interests when relevant. Never invent marks or claim data that is not present. Clearly say when a detail is not available.
+Write in the language used by the student; if unclear, use simple English. Give a clear, useful, detailed answer in the style of a student-friendly guidance report.
+When relevant to the question, organize the answer with suitable headings such as:
+1. Direct answer / introduction
+2. What the concept or field means
+3. Why it is relevant to the student's stated interest and recorded subjects
+4. Important subjects and skills
+5. Practical learning steps and trusted beginner resources
+6. A realistic learning routine or roadmap
+7. Related education/career pathways and what to verify
+Do not force all headings into questions where they are irrelevant. Give concrete explanations, not just generic bullet points. Do not assume a subject score means talent or guaranteed aptitude. Do not label IQ, personality or fixed ability. Never guarantee careers, salary, admission or scholarships. Do not ask for sensitive personal information. For changing eligibility, dates, fees and admissions, direct the student to official sources and a teacher/guardian."""
+        messages = [{"role": "system", "content": system + "\nSTUDENT CONTEXT (use only when relevant): " + json.dumps(context, ensure_ascii=False, default=str)[:14000]}]
+        # Prior messages are available for conversational continuity, but the latest question controls the answer.
+        for item in history[-6:]:
             if item.get("role") in ("user", "assistant"):
-                messages.append({"role": item["role"], "content": _safe_text(item.get("content"), 1400)})
+                messages.append({"role": item["role"], "content": _safe_text(item.get("content"), 1200)})
         messages.append({"role": "user", "content": _safe_text(question, 1200)})
         response = Groq(api_key=_secret("GROQ_API_KEY")).chat.completions.create(
             model=_secret("GROQ_MODEL", DEFAULT_MODEL), messages=messages,
-            temperature=0.35, max_tokens=1500,
+            temperature=0.35, max_tokens=2600,
         )
         answer = (response.choices[0].message.content or "").strip()
         if answer:
             return answer
-    return ("I can help you explore this step by step. Start by choosing one small activity, "
-            "try it, and note what you learned. Use your school subjects as foundations, "
-            "and verify current course or admission details with official institutions. "
-            "Your question was: " + _safe_text(question, 500))
+        raise RuntimeError("AI returned an empty answer.")
+    return ("AI guidance is not available right now because the Groq API key or connection is missing. "
+            "Please try again after checking GROQ_API_KEY in Streamlit Secrets.")
 
 
 def _load_global_chat(client: Any, student_id: int) -> list[dict]:
@@ -705,55 +688,10 @@ def _render_intelligence(st, evidence: dict, pathways: list[dict], history: list
                 st.write(f"• {item.get('created_at', '')[:10]} · {item.get('title', 'Pathway')} · {item.get('fit_level', '')}")
 
 
-def _render_missions(st, client: Any, student_id: int, progress: dict[str, dict]) -> None:
-    st.markdown("## Mission Control")
-    st.caption("Small, optional learning challenges. Complete them at your own pace.")
-    completed = sum(1 for m in MISSIONS if (progress.get(m["key"]) or {}).get("status") == "completed")
-    total_xp = sum(m["xp"] for m in MISSIONS if (progress.get(m["key"]) or {}).get("status") == "completed")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Missions completed", f"{completed}/{len(MISSIONS)}")
-    c2.metric("Exploration XP", total_xp)
-    c3.metric("Next milestone", "All missions" if completed == len(MISSIONS) else f"{len(MISSIONS)-completed} to go")
-    st.progress(completed / len(MISSIONS))
-    for mission in MISSIONS:
-        old = progress.get(mission["key"]) or {}
-        key = "fv_mission_check_" + mission["key"]
-        checked = st.checkbox(f"{mission['title']}  ·  +{mission['xp']} XP", value=old.get("status") == "completed", key=key, help=mission["detail"])
-        st.caption(mission["detail"])
-        if checked != (old.get("status") == "completed"):
-            try:
-                _save_mission_progress(client, student_id, mission["key"], checked)
-                st.success("Mission progress saved.")
-                st.rerun()
-            except Exception as exc:
-                st.error(f"Mission progress could not be saved: {type(exc).__name__}: {str(exc)[:180]}")
-
-
-def _render_innovation_lab(st, client: Any, student_id: int, projects: list[dict]) -> None:
-    st.markdown("## Innovation Lab")
-    st.caption("Choose a small project to turn curiosity into practical learning.")
-    labels = [u["title"] for u in UNIVERSES]
-    chosen = st.selectbox("Choose a project universe", labels, key="fv_project_universe")
-    universe = UNIVERSES[labels.index(chosen)]
-    project_labels = universe["projects"]
-    selected_project = st.selectbox("Choose a starter project", project_labels, key="fv_project_pick")
-    description = st.text_area("Project notes (optional)", value=f"Explore: {selected_project}", max_chars=1200, key="fv_project_notes")
-    if st.button("Save project to my lab", type="primary", key="fv_save_project"):
-        try:
-            _save_project(client, student_id, universe["key"], {"title": selected_project, "description": description})
-            st.success("Project saved to your Innovation Lab.")
-            st.rerun()
-        except Exception as exc:
-            st.error(f"Project could not be saved: {type(exc).__name__}: {str(exc)[:180]}")
-    if projects:
-        st.divider()
-        st.markdown("### My saved projects")
-        st.dataframe([{"Project": p.get("title"), "Universe": UNIVERSE_BY_KEY.get(p.get("universe_key"), {}).get("title", p.get("universe_key")), "Status": p.get("status"), "Saved": str(p.get("created_at", ""))[:10]} for p in projects], use_container_width=True, hide_index=True)
-
 
 def _render_mentor(st, client: Any, student_id: int, evidence: dict, universe: dict | None, pathways: list[dict]) -> None:
-    st.markdown("## AI Future Mentor")
-    st.caption("Ask about a universe, skills, school subjects, beginner projects or possible education routes.")
+    st.markdown("## FUTUREVERSE AI — Ask Your Question")
+    st.caption("Ask any question about a subject, concept, skill, study route or future field. The AI answers the question you ask.")
     history: list[dict] = []
     try:
         history = _load_global_chat(client, student_id)
@@ -761,7 +699,7 @@ def _render_mentor(st, client: Any, student_id: int, evidence: dict, universe: d
         st.caption(f"Chat history is unavailable ({type(exc).__name__}).")
     for item in history[-8:]:
         st.markdown(("**You:** " if item.get("role") == "user" else "**FUTUREVERSE AI:** ") + str(item.get("content", "")))
-    question = st.text_area("Your question", max_chars=1200, key="fv_mentor_question", placeholder="Example: What should I learn first to explore robotics?")
+    question = st.text_area("Your question", max_chars=1200, key="fv_mentor_question", placeholder="Write your question here. Example: How can I start learning Artificial Intelligence?")
     if st.button("Ask Future Mentor", type="primary", key="fv_mentor_ask", disabled=not bool(question.strip())):
         with st.spinner("Preparing your guidance..."):
             try:
@@ -866,7 +804,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
     .fv-hero p{color:#c5e7f7!important;margin:.35rem 0 0}
     .fv-kicker{color:#55dafa;font-size:.72rem;font-weight:800;letter-spacing:2px}
     </style>
-    <div class="fv-hero"><div class="fv-kicker">PERSONAL FUTURE EXPLORATION ENGINE</div><h1>🌌 FUTUREVERSE ∞ AI</h1><p>Explore possible paths · Test ideas · Build your next skill</p></div>
+    <div class="fv-hero"><div class="fv-kicker">PERSONAL FUTURE EXPLORATION ENGINE</div><h1>🌌 FUTUREVERSE ∞ AI</h1><p>Ask your question · Get focused, detailed AI guidance</p></div>
     """, unsafe_allow_html=True)
 
     try:
@@ -877,8 +815,6 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
         history = _history(supabase_client, student_id)
         choices = _load_choices(supabase_client, student_id)
         scenarios = _load_scenarios(supabase_client, student_id)
-        progress = _load_mission_progress(supabase_client, student_id)
-        projects = _load_projects(supabase_client, student_id)
     except Exception as exc:
         st.error(f"FUTUREVERSE database error: {type(exc).__name__}: {str(exc)[:450]}")
         st.info("Run the supplied FUTUREVERSE SQL migration in Supabase, then reload the app.")
@@ -951,12 +887,11 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
                 except Exception as exc:
                     st.error(f"Could not refresh pathways: {type(exc).__name__}: {str(exc)[:220]}")
 
-    # The current selection is used by Mentor and Innovation Lab context.
-    universe_labels = [u["title"] for u in UNIVERSES]
+    # The current field selection supplies optional context to the AI Mentor.
     mentor_universe_title = st.session_state.get("fv_universe_pick")
     mentor_universe = next((u for u in UNIVERSES if f"{u['title']} — {u['tagline']}" == mentor_universe_title), UNIVERSES[0])
 
-    tabs = st.tabs(["🌌 Multiverse Explorer", "🔀 Future Simulator", "🧠 Intelligence", "🎯 Missions", "🛠️ Innovation Lab", "🌐 Opportunities", "🤖 AI Mentor", "🗓️ Timeline"])
+    tabs = st.tabs(["🌌 Multiverse Explorer", "🔀 Future Simulator", "🧠 Intelligence", "🌐 Opportunities", "🤖 AI Mentor", "🗓️ Timeline"])
     with tabs[0]:
         _render_explorer(st, supabase_client, student_id, choices, pathways)
     with tabs[1]:
@@ -964,14 +899,10 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
     with tabs[2]:
         _render_intelligence(st, evidence, pathways, history)
     with tabs[3]:
-        _render_missions(st, supabase_client, student_id, progress)
-    with tabs[4]:
-        _render_innovation_lab(st, supabase_client, student_id, projects)
-    with tabs[5]:
         _render_opportunity_explorer(st, mentor_universe)
-    with tabs[6]:
+    with tabs[4]:
         _render_mentor(st, supabase_client, student_id, evidence, mentor_universe, pathways)
-    with tabs[7]:
+    with tabs[5]:
         _render_timeline(st, pathways, evidence)
 
     st.divider()
