@@ -804,7 +804,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
     .fv-hero p{color:#c5e7f7!important;margin:.35rem 0 0}
     .fv-kicker{color:#55dafa;font-size:.72rem;font-weight:800;letter-spacing:2px}
     </style>
-    <div class="fv-hero"><div class="fv-kicker">PERSONAL FUTURE EXPLORATION ENGINE</div><h1>🌌 FUTUREVERSE ∞ AI</h1><p>Ask your question · Get focused, detailed AI guidance</p></div>
+    <div class="fv-hero"><div class="fv-kicker">PERSONAL FUTURE EXPLORATION ENGINE</div><h1>🌌 FUTUREVERSE AI</h1><p>Ask your question · Get focused, detailed AI guidance</p></div>
     """, unsafe_allow_html=True)
 
     try:
