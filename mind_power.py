@@ -700,6 +700,92 @@ def render_mind_power(user: dict, supabase_client=None):
       .stApp [data-testid="stMarkdownContainer"] h3,
       .stApp [data-testid="stMetricValue"] { animation: none !important; }
     }
+
+    /* CLEAN WHITE THEME — calm contrast, no neon glow or animated colour effects. */
+    .stApp, .stApp [data-testid="stAppViewContainer"],
+    .stApp [data-testid="stHeader"] {
+      background: #f5f8fc !important;
+    }
+    .stApp [data-testid="stMainBlockContainer"] { background: transparent !important; }
+    .stApp, .stApp p, .stApp label, .stApp span, .stApp li,
+    .stApp [data-testid="stMarkdownContainer"],
+    .stApp [data-testid="stWidgetLabel"],
+    .stApp [data-testid="stCaptionContainer"] {
+      color: #172b4d !important;
+      -webkit-text-fill-color: #172b4d !important;
+      text-shadow: none !important;
+    }
+    .mp-shell {
+      background: linear-gradient(135deg,#ffffff 0%,#edf5ff 100%) !important;
+      border: 1px solid #d5e3f3 !important;
+      color: #172b4d !important;
+      box-shadow: 0 5px 18px #183b5b12 !important;
+    }
+    .mp-shell:after { display:none !important; }
+    .mp-shell h1, .mp-shell h2, .mp-shell p,
+    .mp-shell .mp-eyebrow { color:#173b70 !important; -webkit-text-fill-color:#173b70 !important; text-shadow:none !important; }
+    .mp-eyebrow { color:#2563a6 !important; -webkit-text-fill-color:#2563a6 !important; }
+    .mp-game-head {
+      background: #eaf3ff !important; border:1px solid #c9dcf2 !important;
+      box-shadow: 0 4px 14px #183b5b0d !important;
+    }
+    .mp-game-head h2, .mp-game-head p { color:#173b70 !important; -webkit-text-fill-color:#173b70 !important; text-shadow:none !important; }
+    .mp-game-icon { background:#dcecff !important; border:1px solid #bfd6f2 !important; box-shadow:none !important; }
+    .mp-question, .mp-word-grid {
+      background:#edf4fc !important; border:1px solid #cfdeef !important;
+      color:#172b4d !important; box-shadow:none !important;
+    }
+    .mp-word-grid span {
+      background:#ffffff !important; border:1px solid #cbdcf0 !important;
+      color:#173b70 !important; box-shadow:none !important;
+    }
+    .mp-card {
+      background:#ffffff !important; border:1px solid #d7e2ef !important;
+      box-shadow:0 4px 14px #183b5b0d !important;
+    }
+    .mp-card:hover { transform:translateY(-2px); border-color:#8bb5e5 !important; box-shadow:0 5px 16px #183b5b12 !important; }
+    .mp-card h3, .mp-card p { color:#172b4d !important; -webkit-text-fill-color:#172b4d !important; text-shadow:none !important; }
+    .mp-pill { background:#e4f0ff !important; border:1px solid #c4daf4 !important; color:#20558d !important; }
+    .mp-stroop { text-shadow:none !important; }
+    .mp-picture { border:1px solid #cbdcf0 !important; box-shadow:0 4px 14px #183b5b12 !important; }
+    .stApp h1, .stApp h2, .stApp h3, .stApp h4,
+    .stApp [data-testid="stMarkdownContainer"] h1,
+    .stApp [data-testid="stMarkdownContainer"] h2,
+    .stApp [data-testid="stMarkdownContainer"] h3 {
+      color:#173b70 !important; -webkit-text-fill-color:#173b70 !important;
+      background:none !important; animation:none !important; filter:none !important;
+      text-shadow:none !important;
+    }
+    .stApp [data-testid="stAlert"] p, .stApp [data-testid="stAlert"] span,
+    .stApp [data-testid="stAlert"] div, .stApp [data-testid="stRadio"] label,
+    .stApp [data-testid="stRadio"] label p, .stApp [data-testid="stRadio"] label span,
+    .stApp [role="radiogroup"] label, .stApp [role="radiogroup"] label p,
+    .stApp [role="radiogroup"] label span,
+    .stApp [data-testid="stCaptionContainer"] {
+      color:#172b4d !important; -webkit-text-fill-color:#172b4d !important;
+      text-shadow:none !important;
+    }
+    .stApp [data-baseweb="select"]>div,
+    .stApp input, .stApp textarea,
+    .stApp [data-baseweb="input"] input {
+      background:#ffffff !important; color:#172b4d !important;
+      border:1px solid #cbd9e9 !important;
+    }
+    div.stButton>button {
+      background:#245b96 !important; color:#ffffff !important;
+      border:1px solid #245b96 !important; box-shadow:none !important;
+    }
+    div.stButton>button:hover { background:#174675 !important; border-color:#174675 !important; box-shadow:none !important; }
+    [data-testid="stMetric"] {
+      background:#ffffff !important; border:1px solid #d7e2ef !important;
+      box-shadow:0 4px 14px #183b5b0d !important;
+    }
+    [data-testid="stMetricLabel"], [data-testid="stMetricValue"] {
+      color:#173b70 !important; -webkit-text-fill-color:#173b70 !important;
+      background:none !important; animation:none !important; text-shadow:none !important;
+    }
+    .stProgress > div > div { background:#2b70b8 !important; }
+    hr { border-color:#d7e2ef !important; }
     </style>
     """, unsafe_allow_html=True)
 
