@@ -631,6 +631,48 @@ def render_mind_power(user: dict, supabase_client=None):
     [data-testid="stMetric"]{background:linear-gradient(145deg,#281642,#172d43);border:1px solid #64458c;border-radius:17px;padding:13px;box-shadow:0 8px 22px #05040e55}[data-testid="stMetricLabel"]{color:#c9b8e3!important}[data-testid="stMetricValue"]{color:#fff7ff!important}
     [data-testid="stSelectbox"]>div>div,[data-testid="stRadio"] label,[data-testid="stTextInput"] input,[data-testid="stNumberInput"] input{border-color:#7952a2!important}
     hr{border-color:#563b76!important}
+
+    /* DYNAMIC NEON TYPOGRAPHY — animated font colour only; backgrounds stay unchanged. */
+    @keyframes neuroverseTextFlow {
+      0% { background-position: 0% 50%; filter: drop-shadow(0 0 5px #00e5ff55); }
+      50% { background-position: 100% 50%; filter: drop-shadow(0 0 9px #ff38c755); }
+      100% { background-position: 0% 50%; filter: drop-shadow(0 0 5px #00e5ff55); }
+    }
+    .stApp .mp-shell h1,
+    .stApp .mp-game-head h2,
+    .stApp .mp-card h3,
+    .stApp [data-testid="stMarkdownContainer"] h1,
+    .stApp [data-testid="stMarkdownContainer"] h2,
+    .stApp [data-testid="stMarkdownContainer"] h3 {
+      background-image: linear-gradient(90deg, #00e5ff 0%, #6685ff 24%, #a855f7 50%, #ff4fd8 76%, #00e5ff 100%) !important;
+      background-size: 260% 100% !important;
+      background-position: 0% 50%;
+      background-clip: text !important;
+      -webkit-background-clip: text !important;
+      color: transparent !important;
+      -webkit-text-fill-color: transparent !important;
+      animation: neuroverseTextFlow 7s ease-in-out infinite !important;
+    }
+    /* Keep supporting copy high-contrast and easy to read. */
+    .stApp .mp-shell p, .stApp .mp-game-head p, .stApp .mp-card p,
+    .stApp [data-testid="stCaptionContainer"] {
+      color: #F1EAFB !important;
+      -webkit-text-fill-color: #F1EAFB !important;
+    }
+    .stApp [data-testid="stMetricValue"] {
+      background-image: linear-gradient(90deg,#00e5ff,#a855f7,#ff4fd8,#00e5ff) !important;
+      background-size: 240% 100% !important;
+      background-clip: text !important; -webkit-background-clip: text !important;
+      color: transparent !important; -webkit-text-fill-color: transparent !important;
+      animation: neuroverseTextFlow 7s ease-in-out infinite !important;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .stApp .mp-shell h1, .stApp .mp-game-head h2, .stApp .mp-card h3,
+      .stApp [data-testid="stMarkdownContainer"] h1,
+      .stApp [data-testid="stMarkdownContainer"] h2,
+      .stApp [data-testid="stMarkdownContainer"] h3,
+      .stApp [data-testid="stMetricValue"] { animation: none !important; }
+    }
     </style>
     """, unsafe_allow_html=True)
 
