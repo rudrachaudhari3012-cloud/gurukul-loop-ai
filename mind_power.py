@@ -605,7 +605,7 @@ def render_mind_power(user: dict, supabase_client=None):
 
     st.markdown("""
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800;900&family=Rajdhani:wght@400;500;600;700&family=Noto+Sans+Gujarati:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700;800&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Gujarati:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap');
     /* NEUROVERSE — neural gaming lab: violet, cyan and magenta */
     .mp-shell{background:radial-gradient(ellipse at 82% 5%,#4a1d75 0%,#21133f 34%,#100d25 72%,#090817 100%);border:1px solid #7545a8;border-radius:28px;padding:28px;color:#fff7ff;margin-bottom:20px;box-shadow:0 18px 60px #080514aa,0 0 34px #9b4dff22;font-family:Inter,sans-serif;position:relative;overflow:hidden}
     .mp-shell:after{content:' ';position:absolute;width:260px;height:260px;border:1px solid #bd79ff55;border-radius:50%;right:-95px;top:-135px;box-shadow:0 0 0 24px #a855f711,0 0 0 50px #22d3ee0a;pointer-events:none}
@@ -799,6 +799,29 @@ def render_mind_power(user: dict, supabase_client=None):
       text-shadow:none !important;
     }
     hr { border-color:#e0e6f4 !important; }
+
+    /* SIMPLE, CLEAN TYPOGRAPHY — restore the familiar readable font style. */
+    .stApp, .stApp *:not(svg):not(path),
+    .mp-shell, .mp-game-head, .mp-card, .mp-question, .mp-pill {
+      font-family: Arial, 'Noto Sans Gujarati', 'Noto Sans Devanagari', sans-serif !important;
+      letter-spacing: normal !important;
+      text-shadow: none !important;
+      filter: none !important;
+    }
+    .stApp p, .stApp label, .stApp li, .stApp input, .stApp textarea,
+    .stApp [data-testid="stMarkdownContainer"],
+    .stApp [data-testid="stWidgetLabel"] {
+      font-weight: 400 !important;
+    }
+    .stApp h1, .stApp h2, .stApp h3, .stApp h4,
+    .mp-shell h1, .mp-game-head h2, .mp-card h3 {
+      font-weight: 600 !important;
+      background: none !important;
+      animation: none !important;
+      -webkit-text-fill-color: currentColor !important;
+    }
+    .mp-eyebrow, .mp-pill { font-weight: 600 !important; }
+    .mp-stroop { letter-spacing: 1px !important; text-shadow: none !important; }
     </style>
     """, unsafe_allow_html=True)
 
