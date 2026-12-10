@@ -11,4 +11,4 @@ def show_chatbot():
       VdkEdgeWebchat.mount({ ...webchat, mode: "bubble", baseUrl: "https://vdk-viber-runtime-prod.bot.botpress.host", botId: "0f202e83-fd90-4d7a-9f5f-21a06baa29a0" })
     )
 </script>
-    """, height=600)
+    """, height=200)
