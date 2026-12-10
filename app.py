@@ -12,6 +12,7 @@ from ai_coach import create_ai_chat, generate_ai_quiz, generate_ncert_chapters, 
 import base64
 from pathlib import Path
 import base64
+from botpress_chat import show_chatbot
 
 def get_base64_image(image_path):
     with open(image_path, "rb") as img_file:
