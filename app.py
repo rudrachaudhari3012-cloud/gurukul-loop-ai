@@ -13,7 +13,7 @@ import base64
 from pathlib import Path
 import base64
 from botpress_chat import show_chatbot
-import streamlit as st
+
 from favicon_helper import get_favicon
 
 st.set_page_config(page_icon=get_favicon(), layout="wide")
