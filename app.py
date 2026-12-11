@@ -13,6 +13,10 @@ import base64
 from pathlib import Path
 import base64
 from botpress_chat import show_chatbot
+import streamlit as st
+from favicon_helper import get_favicon
+
+st.set_page_config(page_icon=get_favicon(), layout="wide")
 
 def get_base64_image(image_path):
     with open(image_path, "rb") as img_file:
