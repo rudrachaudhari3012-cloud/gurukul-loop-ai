@@ -6,7 +6,10 @@ import time
 import random
 from functools import lru_cache
 from google import genai
+import streamlit as st
+from favicon_helper import get_favicon
 
+st.set_page_config(page_icon=get_favicon(), layout="wide")
 
 # =====================================================
 # CONFIGURATION
