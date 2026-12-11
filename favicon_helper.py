@@ -1,12 +1,11 @@
 from pathlib import Path
-from PIL import Image
 
 BASE_DIR = Path(__file__).resolve().parent
 FAVICON_PATH = BASE_DIR / "favicon.png"
 
 
 def get_favicon():
-    """Return PIL Image of favicon.png from root folder, else fallback emoji."""
-    if FAVICON_PATH.exists():
-        return Image.open(FAVICON_PATH)
+    """Return favicon.png path string if it exists, else fallback emoji."""
+    if FAVICON_PATH.exists() and FAVICON_PATH.is_file():
+        return str(FAVICON_PATH)
     return "🎓"
