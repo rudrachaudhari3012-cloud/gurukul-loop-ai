@@ -58,12 +58,9 @@ def get_supabase_client():
         st.stop()
 
 
-st.set_page_config(
-    page_title=APP_TITLE,
-    page_icon="🎓",
-    layout="wide",
-    initial_sidebar_state="expanded"
-) 
+from favicon import set_page_config
+
+set_page_config() 
 
 SUPABASE = get_supabase_client()
 
