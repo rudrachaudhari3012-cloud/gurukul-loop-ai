@@ -880,21 +880,35 @@ def navigate_to(target_page):
     st.session_state["main_navigation"] = target_page
 
 
-# Fixed AB School Chikhli-inspired theme is applied globally above.
+
+from pathlib import Path
+import streamlit as st
+
+BASE_DIR = Path(__file__).resolve().parent
+LOGO_PATH = BASE_DIR / "assets" / "ab_school_logo.png"
 
 with st.sidebar:
 
-    st.markdown(f"""
-    <div style="padding:8px 0 15px;">
-        {sidebar_logo_html}
-        <div style="font-size:19px;font-weight:800;margin-top:8px;">
-            AB SCHOOL<br>LOOP AI
+    if LOGO_PATH.exists():
+        st.image(str(LOGO_PATH), width=210)
+
+    st.markdown("""
+        <div style="
+            padding: 0 0 15px 0;
+            text-align: center;
+            border-bottom: 1px solid #ddd;
+        ">
+            <div style="
+                font-size: 12px;
+                color: #8B91A5;
+                font-weight: 600;
+                letter-spacing: 1px;
+            ">
+                LEARNING STUDIO
+            </div>
         </div>
-        <div style="font-size:12px;color:#a9c5ff;">
-              · Learning Studio
-        </div>
-    </div>
     """, unsafe_allow_html=True)
+
 
     st.markdown("---")
 
