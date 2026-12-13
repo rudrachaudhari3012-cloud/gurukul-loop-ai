@@ -1,8 +1,6 @@
-"""
-AB SCHOOL LOOP AI — browser favicon configuration.
 
-Keep this file in the same folder as app.py.
-The icon file should be at: assets/favicon.png
+"""
+AB SCHOOL LOOP AI — Browser Favicon Configuration
 """
 
 from pathlib import Path
@@ -13,10 +11,11 @@ FAVICON_PATH = BASE_DIR / "assets" / "favicon.png"
 
 
 def set_page_config():
-    """Configure the Streamlit page with the AB SCHOOL LOOP AI favicon."""
+    """Set AB SCHOOL LOOP AI browser favicon."""
+
     st.set_page_config(
         page_title="AB SCHOOL LOOP AI",
-        page_icon=str(FAVICON_PATH) if FAVICON_PATH.exists() else "🎓",
+        page_icon=str(FAVICON_PATH),
         layout="wide",
         initial_sidebar_state="expanded",
     )
