@@ -1573,7 +1573,7 @@ if page == T["overview"]:
 # LEARNING DASHBOARD — CONNECTED MODULE
 # =====================================================
 if page == T["learning"]:
-    show_learning_dashboard()
+    show_learning_dashboard(user, SUPABASE)
 
 # =====================================================
 
