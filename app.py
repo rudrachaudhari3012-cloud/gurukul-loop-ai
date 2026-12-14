@@ -933,7 +933,7 @@ with st.sidebar:
         (T["school_marks"], "▤")
     ]
     if user.get("role") == "Student":
-        nav_items.insert(3, ("FUTUREVERSE AI", "✧"))
+        nav_items.insert(3, ("APEX AI", "✧"))
     if is_teacher:
         nav_items.insert(-1, (T["teacher_dash"], "♙"))
     if is_editor:
