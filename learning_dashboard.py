@@ -1,19 +1,13 @@
 # ============================================================
-# AB SCHOOL LOOP AI
-# PREMIUM LEARNING DASHBOARD
-# Design 2 + Neon Intelligence Combination
-# Midnight AI Learning Studio
+# AB SCHOOL LOOP AI — LEARNING DASHBOARD
+# School Marks integrated | Learning Portfolio
 # ============================================================
 
-import streamlit as st
-import pandas as pd
-import plotly.express as px
-import plotly.graph_objects as go
 from datetime import datetime
+import pandas as pd
+import streamlit as st
+from school_marks import summarize_student_marks
 
-# ============================================================
-# THEME
-# ============================================================
 
 BG = "#F8F7FF"
 CARD = "#FFFFFF"
@@ -21,715 +15,241 @@ CYAN = "#4F46E5"
 MINT = "#14B8A6"
 PURPLE = "#7C3AED"
 GOLD = "#F59E0B"
-WHITE = "#0F0F2D"
-MUTED = "#77758F"
 
 
-# ============================================================
-# MAIN FUNCTION
-# ============================================================
+def _date_label(value):
+    if not value:
+        return "Date not available"
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%d %b %Y")
+    except Exception:
+        return str(value)[:10]
 
-def show_learning_dashboard():
 
-    # --------------------------------------------------------
-    # SESSION STATE
-    # --------------------------------------------------------
+def _render_academic_overview(user, supabase_client):
+    """Read-only academic view sourced from School Marks in Supabase."""
+    st.markdown('<div class="section-title">🏫 School Marks & Academic Overview</div>', unsafe_allow_html=True)
 
-    if "learning_scores" not in st.session_state:
-        st.session_state.learning_scores = {}
+    if not user or not user.get("id"):
+        st.warning("Please sign in to view your learning dashboard.")
+        return
 
-    if "learning_plan" not in st.session_state:
-        st.session_state.learning_plan = False
+    role = str(user.get("role", "")).strip().lower()
+    if role != "student":
+        st.info("Student academic performance is shown in the student's own account. Teachers and Editors can manage marks in the School Marks section.")
+        return
 
-    # Learning Portfolio data (kept in Streamlit session state)
-    portfolio_defaults = {
+    if supabase_client is None:
+        st.error("Supabase connection is required to load your school marks.")
+        return
+
+    try:
+        subject_rows, exam_rows = summarize_student_marks(supabase_client, int(user["id"]))
+    except Exception as exc:
+        st.error(f"Could not load School Marks from Supabase ({type(exc).__name__}).")
+        return
+
+    if not exam_rows:
+        st.info("Your school marks have not been entered yet. Once your Editor adds marks in School Marks, your academic dashboard will update automatically.")
+        return
+
+    total_marks = sum(float(r.get("marks") or 0) for r in exam_rows)
+    total_possible = sum(float(r.get("total_marks") or 0) for r in exam_rows)
+    overall = (100 * total_marks / total_possible) if total_possible else 0
+    subjects_count = len(subject_rows)
+    exams_count = len(exam_rows)
+    best_subject = max(subject_rows, key=lambda x: x.get("percentage", 0)) if subject_rows else None
+    focus_subject = min(subject_rows, key=lambda x: x.get("percentage", 0)) if subject_rows else None
+
+    a, b, c, d = st.columns(4)
+    a.metric("Overall Marks", f"{overall:.1f}%")
+    b.metric("Exams Recorded", exams_count)
+    c.metric("Subjects", subjects_count)
+    d.metric("Total Marks", f"{total_marks:g}/{total_possible:g}")
+
+    if best_subject or focus_subject:
+        left, right = st.columns(2)
+        with left:
+            if best_subject:
+                st.success(f"⭐ Strongest subject: **{best_subject['subject']}** · {best_subject['percentage']:.1f}%")
+        with right:
+            if focus_subject:
+                st.info(f"📌 Revision opportunity: **{focus_subject['subject']}** · {focus_subject['percentage']:.1f}%")
+
+    st.markdown("### 📊 Subject-wise Performance")
+    if subject_rows:
+        chart_df = pd.DataFrame([
+            {"Subject": row["subject"], "Percentage": float(row["percentage"])}
+            for row in subject_rows
+        ]).set_index("Subject")
+        st.bar_chart(chart_df, use_container_width=True)
+        display_df = pd.DataFrame([
+            {
+                "Subject": row["subject"],
+                "Marks Obtained": round(row["marks"], 2),
+                "Total Marks": round(row["total"], 2),
+                "Exams": row["exams"],
+                "Average": f"{row['percentage']:.1f}%"
+            }
+            for row in subject_rows
+        ])
+        st.dataframe(display_df, use_container_width=True, hide_index=True)
+
+    st.markdown("### 🗓️ Recent Examination History")
+    recent = sorted(
+        exam_rows,
+        key=lambda row: str(row.get("updated_at") or row.get("created_at") or ""),
+        reverse=True
+    )
+    for row in recent[:8]:
+        marks = float(row.get("marks") or 0)
+        total = float(row.get("total_marks") or 0)
+        pct = (100 * marks / total) if total else 0
+        with st.container(border=True):
+            col1, col2, col3 = st.columns([2, 2, 1])
+            col1.markdown(f"**{row.get('exam_name') or 'School Exam'}**")
+            col1.caption(_date_label(row.get("updated_at") or row.get("created_at")))
+            col2.write(str(row.get("subject") or "Subject"))
+            col2.caption(f"{marks:g} / {total:g} marks")
+            col3.metric("Score", f"{pct:.1f}%")
+            if row.get("remarks"):
+                st.caption(f"Editor remark: {row['remarks']}")
+
+    # Milestones are derived from actual saved marks; no manual score entry.
+    st.markdown("### 🏅 Academic Milestones")
+    milestones = []
+    if exams_count >= 1:
+        milestones.append(("📝", "First exam recorded", "Your School Marks profile has started."))
+    if exams_count >= 5:
+        milestones.append(("📚", "Consistent exam record", f"{exams_count} exams are recorded."))
+    if overall >= 85:
+        milestones.append(("🌟", "Excellent overall result", f"Your recorded overall average is {overall:.1f}%."))
+    if best_subject and best_subject["percentage"] >= 90:
+        milestones.append(("🏆", f"{best_subject['subject']} strength", f"You have a {best_subject['percentage']:.1f}% recorded average in this subject."))
+    if focus_subject and focus_subject["percentage"] < 50:
+        milestones.append(("🎯", "Revision focus identified", f"{focus_subject['subject']} may benefit from extra revision."))
+    if not milestones:
+        milestones.append(("🌱", "Learning journey started", "Keep adding exam results to see more academic milestones."))
+    for icon, title, description in milestones:
+        st.markdown(f"{icon} **{title}** — {description}")
+
+
+def _render_learning_portfolio():
+    st.markdown('<div class="section-title">🏆 Learning Portfolio</div>', unsafe_allow_html=True)
+    st.caption("Create a showcase of projects, skills and achievements from your learning journey.")
+
+    defaults = {
         "portfolio_projects": [],
         "portfolio_skills": [],
         "portfolio_achievements": [],
-        "portfolio_history": [],
-        "portfolio_showcase": []
     }
-    for state_key, default_value in portfolio_defaults.items():
-        if state_key not in st.session_state:
-            st.session_state[state_key] = default_value.copy()
-
-    # --------------------------------------------------------
-    # PREMIUM CSS
-    # --------------------------------------------------------
-
-    st.markdown("""
-    <style>
-
-    .learning-hero {
-        background:
-        radial-gradient(circle at 85% 20%,
-        rgba(34,211,238,.20), transparent 35%),
-        linear-gradient(120deg,#102A49,#F8F7FF,#102C46);
-
-        padding:35px 30px;
-        border-radius:24px;
-        border:1px solid #ECEAF8;
-        box-shadow:0 0 30px rgba(34,211,238,.12);
-        margin-bottom:25px;
-    }
-
-    .learning-hero h1 {
-        color:#0F0F2D;
-        font-size:38px;
-        font-weight:850;
-        margin-bottom:5px;
-    }
-
-    .learning-hero p {
-        color:#4F46E5;
-        font-size:15px;
-    }
-
-    .eyebrow {
-        color:#4F46E5;
-        font-size:11px;
-        letter-spacing:3px;
-        font-weight:800;
-    }
-
-    .subject-card {
-        background:linear-gradient(145deg,#FFFFFF,#F8F7FF);
-        border:1px solid #ECEAF8;
-        border-radius:19px;
-        padding:20px;
-        min-height:180px;
-        box-shadow:0 5px 22px rgba(0,0,0,.25);
-        transition:all .3s ease;
-        margin-bottom:12px;
-    }
-
-    .subject-card:hover {
-        transform:translateY(-5px);
-        border-color:#4F46E5;
-        box-shadow:0 0 22px rgba(34,211,238,.22);
-    }
-
-    .subject-icon {
-        font-size:35px;
-    }
-
-    .subject-name {
-        color:#FFFFFF;
-        font-size:19px;
-        font-weight:800;
-        margin-top:10px;
-    }
-
-    .subject-score {
-        font-size:35px;
-        font-weight:900;
-        margin:7px 0;
-    }
-
-    .subject-status {
-        display:inline-block;
-        background:#EDEBFF;
-        color:#14B8A6;
-        padding:6px 13px;
-        border-radius:30px;
-        font-size:12px;
-        font-weight:700;
-    }
-
-    .section-title {
-        color:#0F0F2D;
-        font-size:23px;
-        font-weight:800;
-        margin-top:22px;
-        margin-bottom:15px;
-    }
-
-    .premium-panel {
-        background:linear-gradient(145deg,#FFFFFF,#F8F7FF);
-        border:1px solid #ECEAF8;
-        padding:22px;
-        border-radius:20px;
-        margin-bottom:15px;
-    }
-
-    .plan-banner {
-        background:
-        radial-gradient(circle at 10% 50%,
-        rgba(167,139,250,.3),transparent 30%),
-        linear-gradient(110deg,#4F46E5,#7C3AED,#4F46E5);
-
-        border:1px solid #4F46E5;
-        border-radius:20px;
-        padding:25px;
-        text-align:center;
-        box-shadow:0 0 22px rgba(34,211,238,.17);
-    }
-
-    .plan-banner h2 {
-        color:white;
-        font-size:25px;
-        font-weight:850;
-    }
-
-    .plan-banner p {
-        color:#4F46E5;
-    }
-
-    div.stButton > button {
-        background:linear-gradient(100deg,#4F46E5,#7C3AED);
-        color:white;
-        border:1px solid #4F46E5;
-        border-radius:12px;
-        font-weight:800;
-        min-height:45px;
-        transition:.3s;
-    }
-
-    div.stButton > button:hover {
-        box-shadow:0 0 20px rgba(34,211,238,.4);
-        border-color:#14B8A6;
-        color:white;
-    }
-
-    div[data-testid="stMetric"] {
-        background:#FFFFFF;
-        border:1px solid #ECEAF8;
-        padding:15px;
-        border-radius:15px;
-    }
-
-    div[data-testid="stMetricLabel"] {
-        color:#77758F;
-    }
-
-    div[data-testid="stMetricValue"] {
-        color:#4F46E5;
-    }
-
-    </style>
-    """, unsafe_allow_html=True)
-
-    # --------------------------------------------------------
-    # HEADER
-    # --------------------------------------------------------
-
-    st.markdown("""
-    <div class="learning-hero">
-
-        <div class="eyebrow">
-        AB SCHOOL LOOP AI • LEARNING INTELLIGENCE
-        </div>
-
-        <h1>🎓 Learning Dashboard</h1>
-
-        <p>
-        Track Your Progress • Improve Your Skills •
-        Reach Your Goals
-        </p>
-
-        <h3 style="color:#FFFFFF;">
-        ✨ Small Steps Today... Big Success Tomorrow!
-        </h3>
-
-        <p>
-        Your Learning Journey Starts Here.
-        </p>
-
-    </div>
-    """, unsafe_allow_html=True)
-
-    # --------------------------------------------------------
-    # SUBJECTS (STREAM SELECTION REMOVED)
-    # --------------------------------------------------------
-
-    st.markdown(
-        '<div class="section-title">📚 Your Learning Subjects</div>',
-        unsafe_allow_html=True
-    )
-    st.caption(
-        "Track your progress across your learning subjects."
-    )
-
-    subjects = [
-        ("Physics", "⚛️", CYAN),
-        ("Chemistry", "🧪", MINT),
-        ("Mathematics", "📐", PURPLE),
-        ("Biology", "🧬", GOLD),
-        ("English", "📖", "#F472B6")
-    ]
-
-    # --------------------------------------------------------
-    # SUBJECT SCORES
-    # --------------------------------------------------------
-
-    st.markdown(
-        '<div class="section-title">📚 Your Subject Performance</div>',
-        unsafe_allow_html=True
-    )
-
-    st.caption(
-        "Update your recent subject scores to track your progress."
-    )
-
-    cols = st.columns(4)
-
-    for index, (name, icon, color) in enumerate(subjects):
-
-        key = f"learning_score_{name}"
-
+    for key, default in defaults.items():
         if key not in st.session_state:
-            st.session_state[key] = 65
+            st.session_state[key] = default.copy()
 
-        with cols[index % 4]:
+    tab1, tab2, tab3, tab4 = st.tabs(["🚀 Projects", "🧠 Skills", "⭐ Achievements", "📖 My Showcase"])
 
-            st.markdown(f"""
-            <div class="subject-card">
-
-                <div class="subject-icon">{icon}</div>
-
-                <div class="subject-name">{name}</div>
-
-                <div class="subject-score"
-                style="color:{color};">
-                {st.session_state[key]}%
-                </div>
-
-            </div>
-            """, unsafe_allow_html=True)
-
-            score = st.slider(
-                f"{name} Score",
-                0,
-                100,
-                value=st.session_state[key],
-                key=f"slider_{name}"
-            )
-
-            st.session_state[key] = score
-
-            if score < 50:
-                st.warning("⚠️ Needs Support")
-            elif score < 75:
-                st.info("📈 Growing")
-            else:
-                st.success("⭐ Strong")
-
-    # --------------------------------------------------------
-    # OVERALL PERFORMANCE
-    # --------------------------------------------------------
-
-    scores = {
-        name: st.session_state[f"learning_score_{name}"]
-        for name, icon, color in subjects
-    }
-
-    overall = round(sum(scores.values()) / len(scores))
-
-    st.markdown(
-        '<div class="section-title">📊 Overall Performance</div>',
-        unsafe_allow_html=True
-    )
-
-    p1, p2, p3 = st.columns(3)
-
-    p1.metric("Overall Score", f"{overall}%")
-
-    p2.metric(
-        "Strong Subjects",
-        sum(1 for x in scores.values() if x >= 75)
-    )
-
-    p3.metric(
-        "Need Support",
-        sum(1 for x in scores.values() if x < 50)
-    )
-
-    # Progress Ring
-    fig = go.Figure(go.Pie(
-        values=[overall, 100 - overall],
-        hole=0.76,
-        marker=dict(
-            colors=[CYAN, "#EDEBFF"],
-            line=dict(color=BG, width=2)
-        ),
-        textinfo="none",
-        sort=False
-    ))
-
-    fig.update_layout(
-        annotations=[dict(
-            text=f"<b>{overall}%</b>",
-            x=0.5,
-            y=0.5,
-            font=dict(size=32, color="white"),
-            showarrow=False
-        )],
-        showlegend=False,
-        height=250,
-        margin=dict(t=10, b=10, l=10, r=10),
-        paper_bgcolor="rgba(0,0,0,0)"
-    )
-
-    st.plotly_chart(fig, use_container_width=True)
-
-    # --------------------------------------------------------
-    # BUILD LEARNING PLAN
-    # --------------------------------------------------------
-
-    st.markdown("""
-    <div class="plan-banner">
-
-        <h2>⚡ Build My Learning Plan</h2>
-
-        <p>
-        Get Your Personalized Study Plan with AI
-        </p>
-
-    </div>
-    """, unsafe_allow_html=True)
-
-    if st.button(
-        "🚀 GENERATE MY LEARNING PLAN",
-        use_container_width=True
-    ):
-        st.session_state.learning_plan = True
-
-    if st.session_state.learning_plan:
-
-        st.markdown(
-            '<div class="section-title">🎯 Your Learning Plan</div>',
-            unsafe_allow_html=True
-        )
-
-        sorted_subjects = sorted(
-            scores.items(),
-            key=lambda item: item[1]
-        )
-
-        for name, score in sorted_subjects:
-
-            if score < 50:
-                st.error(
-                    f"🔴 {name}: Focus on fundamentals and practice questions."
-                )
-
-            elif score < 75:
-                st.info(
-                    f"🟡 {name}: Revise important concepts and solve more questions."
-                )
-
-            else:
-                st.success(
-                    f"🟢 {name}: Maintain performance and try advanced questions."
-                )
-
-        st.caption(
-            "This is a rule-based personalized recommendation prototype, "
-            "not a trained AI prediction model."
-        )
-
-    # --------------------------------------------------------
-    # QUICK ACTIONS
-    # --------------------------------------------------------
-
-    st.markdown(
-        '<div class="section-title">⚡ Quick Actions</div>',
-        unsafe_allow_html=True
-    )
-
-    q1, q2, q3, q4 = st.columns(4)
-
-    with q1:
-        st.markdown("### 🎮")
-        st.write("Take Quiz")
-
-    with q2:
-        st.markdown("### 🧠")
-        st.write("Boost Mind Power")
-
-    with q3:
-        st.markdown("### 📈")
-        st.write("View Analytics")
-
-    with q4:
-        st.markdown("### 📄")
-        st.write("PDF Report")
-
-    # --------------------------------------------------------
-    # LEARNING JOURNEY
-    # --------------------------------------------------------
-
-    st.markdown(
-        '<div class="section-title">📅 Your Learning Journey</div>',
-        unsafe_allow_html=True
-    )
-
-    days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-
-    progress_data = [35, 42, 50, 47, 63, 67, overall]
-
-    journey = pd.DataFrame({
-        "Day": days,
-        "Progress": progress_data
-    })
-
-    chart = px.line(
-        journey,
-        x="Day",
-        y="Progress",
-        markers=True
-    )
-
-    chart.update_traces(
-        line=dict(color=CYAN, width=4),
-        marker=dict(size=10, color=MINT)
-    )
-
-    chart.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font_color=WHITE,
-        yaxis=dict(
-            range=[0, 100],
-            gridcolor="#ECEAF8"
-        ),
-        xaxis=dict(
-            gridcolor="#ECEAF8"
-        ),
-        height=300,
-        margin=dict(t=20, b=20, l=10, r=10)
-    )
-
-    st.plotly_chart(chart, use_container_width=True)
-
-    # --------------------------------------------------------
-    # STUDY TIPS
-    # --------------------------------------------------------
-
-    st.markdown(
-        '<div class="section-title">💡 Smart Study Tips</div>',
-        unsafe_allow_html=True
-    )
-
-    weakest = min(scores, key=scores.get)
-
-    st.markdown(f"""
-    <div class="premium-panel">
-
-        <h3 style="color:#4F46E5;">
-        🤖 Your Learning Assistant
-        </h3>
-
-        <p style="color:#0F0F2D;">
-        Your current focus subject is
-        <b>{weakest}</b>.
-        </p>
-
-        <p style="color:#77758F;">
-        • Revise important concepts regularly.<br>
-        • Practice questions after learning each topic.<br>
-        • Review your mistakes and track improvements.<br>
-        • Take short breaks between study sessions.
-        </p>
-
-    </div>
-    """, unsafe_allow_html=True)
-
-    # --------------------------------------------------------
-    # LEARNING PORTFOLIO
-    # --------------------------------------------------------
-
-    st.markdown(
-        '<div class="section-title">🏆 Learning Portfolio</div>',
-        unsafe_allow_html=True
-    )
-    st.caption(
-        "Build a personal showcase of your projects, skills, achievements and learning journey."
-    )
-
-    with st.expander("🚀 Add a Completed Project", expanded=False):
-        project_name = st.text_input(
-            "Project name",
-            key="portfolio_project_name"
-        )
-        project_description = st.text_area(
-            "What did you create or learn?",
-            key="portfolio_project_description"
-        )
-        if st.button("➕ Add Project", key="add_portfolio_project"):
-            if project_name.strip():
+    with tab1:
+        with st.form("portfolio_project_form", clear_on_submit=True):
+            name = st.text_input("Project name")
+            description = st.text_area("What did you create or learn?")
+            submitted = st.form_submit_button("Add project")
+        if submitted:
+            if name.strip():
                 st.session_state.portfolio_projects.append({
-                    "name": project_name.strip(),
-                    "description": project_description.strip(),
+                    "name": name.strip(), "description": description.strip(),
                     "date": datetime.now().strftime("%d %b %Y")
                 })
-                st.success("Project added to your portfolio.")
+                st.success("Project added to this session's portfolio.")
             else:
-                st.warning("Please enter a project name.")
-
-    with st.expander("🧠 Add a Learned Skill", expanded=False):
-        skill_name = st.text_input("Skill name", key="portfolio_skill_name")
-        skill_level = st.selectbox(
-            "Current level",
-            ["Beginner", "Developing", "Confident", "Advanced"],
-            key="portfolio_skill_level"
-        )
-        if st.button("➕ Add Skill", key="add_portfolio_skill"):
-            if skill_name.strip():
-                st.session_state.portfolio_skills.append({
-                    "name": skill_name.strip(),
-                    "level": skill_level,
-                    "date": datetime.now().strftime("%d %b %Y")
-                })
-                st.success("Skill added to your portfolio.")
-            else:
-                st.warning("Please enter a skill name.")
-
-    with st.expander("⭐ Add a Concept Achievement", expanded=False):
-        achievement_name = st.text_input(
-            "Concept or achievement",
-            key="portfolio_achievement_name"
-        )
-        achievement_note = st.text_area(
-            "What have you understood or achieved?",
-            key="portfolio_achievement_note"
-        )
-        if st.button("➕ Add Achievement", key="add_portfolio_achievement"):
-            if achievement_name.strip():
-                st.session_state.portfolio_achievements.append({
-                    "name": achievement_name.strip(),
-                    "note": achievement_note.strip(),
-                    "date": datetime.now().strftime("%d %b %Y")
-                })
-                st.success("Achievement added.")
-            else:
-                st.warning("Please enter a concept or achievement.")
-
-    with st.expander("📅 Record Learning History", expanded=False):
-        history_entry = st.text_area(
-            "What did you learn or work on today?",
-            key="portfolio_history_entry"
-        )
-        if st.button("➕ Save Learning Entry", key="add_portfolio_history"):
-            if history_entry.strip():
-                st.session_state.portfolio_history.append({
-                    "entry": history_entry.strip(),
-                    "date": datetime.now().strftime("%d %b %Y")
-                })
-                st.success("Learning entry saved.")
-            else:
-                st.warning("Please write a learning entry.")
-
-    with st.expander("🌟 Add to Personal Showcase", expanded=False):
-        showcase_title = st.text_input(
-            "Showcase title",
-            key="portfolio_showcase_title"
-        )
-        showcase_description = st.text_area(
-            "Describe your work",
-            key="portfolio_showcase_description"
-        )
-        showcase_link = st.text_input(
-            "Project link (optional)",
-            key="portfolio_showcase_link"
-        )
-        if st.button("➕ Add to Showcase", key="add_portfolio_showcase"):
-            if showcase_title.strip():
-                st.session_state.portfolio_showcase.append({
-                    "title": showcase_title.strip(),
-                    "description": showcase_description.strip(),
-                    "link": showcase_link.strip(),
-                    "date": datetime.now().strftime("%d %b %Y")
-                })
-                st.success("Showcase item added.")
-            else:
-                st.warning("Please enter a showcase title.")
-
-    portfolio_tabs = st.tabs([
-        "Projects", "Skills", "Achievements", "Learning History", "Showcase"
-    ])
-
-    with portfolio_tabs[0]:
+                st.warning("Enter a project name.")
         if st.session_state.portfolio_projects:
             for item in reversed(st.session_state.portfolio_projects):
-                st.markdown(f"**🚀 {item['name']}** · {item['date']}")
-                if item["description"]:
+                st.markdown(f"**{item['name']}** · {item['date']}")
+                if item.get("description"):
                     st.write(item["description"])
-                st.divider()
         else:
-            st.info("Your completed projects will appear here.")
+            st.caption("Your completed projects will appear here.")
 
-    with portfolio_tabs[1]:
+    with tab2:
+        with st.form("portfolio_skill_form", clear_on_submit=True):
+            skill = st.text_input("Skill name")
+            level = st.selectbox("Current level", ["Beginner", "Developing", "Confident", "Advanced"])
+            submitted = st.form_submit_button("Add skill")
+        if submitted:
+            if skill.strip():
+                st.session_state.portfolio_skills.append({
+                    "name": skill.strip(), "level": level,
+                    "date": datetime.now().strftime("%d %b %Y")
+                })
+                st.success("Skill added to this session's portfolio.")
+            else:
+                st.warning("Enter a skill name.")
         if st.session_state.portfolio_skills:
-            for item in reversed(st.session_state.portfolio_skills):
-                st.markdown(f"**🧠 {item['name']}** — {item['level']}")
-                st.caption(item["date"])
+            st.dataframe(pd.DataFrame(st.session_state.portfolio_skills), use_container_width=True, hide_index=True)
         else:
-            st.info("Your learned skills will appear here.")
+            st.caption("Your learned skills will appear here.")
 
-    with portfolio_tabs[2]:
+    with tab3:
+        with st.form("portfolio_achievement_form", clear_on_submit=True):
+            achievement = st.text_input("Achievement or concept")
+            note = st.text_area("What did you understand or achieve?")
+            submitted = st.form_submit_button("Add achievement")
+        if submitted:
+            if achievement.strip():
+                st.session_state.portfolio_achievements.append({
+                    "name": achievement.strip(), "note": note.strip(),
+                    "date": datetime.now().strftime("%d %b %Y")
+                })
+                st.success("Achievement added to this session's portfolio.")
+            else:
+                st.warning("Enter an achievement.")
         if st.session_state.portfolio_achievements:
             for item in reversed(st.session_state.portfolio_achievements):
                 st.markdown(f"**⭐ {item['name']}** · {item['date']}")
-                if item["note"]:
-                    st.write(item["note"])
-                st.divider()
+                if item.get("note"):
+                    st.caption(item["note"])
         else:
-            st.info("Your concept achievements will appear here.")
+            st.caption("Your achievements will appear here.")
 
-    with portfolio_tabs[3]:
-        if st.session_state.portfolio_history:
-            for item in reversed(st.session_state.portfolio_history):
-                st.markdown(f"**📅 {item['date']}**")
-                st.write(item["entry"])
-                st.divider()
-        else:
-            st.info("Your learning history will appear here.")
+    with tab4:
+        total_items = sum(len(st.session_state[k]) for k in defaults)
+        x, y, z = st.columns(3)
+        x.metric("Projects", len(st.session_state.portfolio_projects))
+        y.metric("Skills", len(st.session_state.portfolio_skills))
+        z.metric("Achievements", len(st.session_state.portfolio_achievements))
+        st.caption(f"{total_items} portfolio entries added in this session.")
 
-    with portfolio_tabs[4]:
-        if st.session_state.portfolio_showcase:
-            for item in reversed(st.session_state.portfolio_showcase):
-                st.markdown(f"**🌟 {item['title']}** · {item['date']}")
-                if item["description"]:
-                    st.write(item["description"])
-                if item["link"]:
-                    st.markdown(f"[Open project]({item['link']})")
-                st.divider()
-        else:
-            st.info("Your personal learning showcase will appear here.")
 
-    st.caption(
-        "Note: Portfolio entries currently remain in the active Streamlit session. "
-        "Connect this module to Supabase to make them persist across sessions and devices."
-    )
-
-    # --------------------------------------------------------
-    # FOOTER
-    # --------------------------------------------------------
-
+def show_learning_dashboard(user, supabase_client):
+    """Main Learning Dashboard. Academic scores are read only from School Marks."""
     st.markdown("""
-    <div style="
-    text-align:center;
-    padding:25px;
-    color:#4F46E5;
-    border-top:1px solid #ECEAF8;
-    margin-top:30px;">
-
-    <h3>∞ AB SCHOOL LOOP AI</h3>
-
-    <p style="color:#77758F;">
-    Learn • Grow • Thrive
-    </p>
-
-    <p style="color:#F59E0B;">
-    Keep Learning... Keep Growing... 🚀
-    </p>
-
+    <style>
+    .learning-hero {
+        background: radial-gradient(circle at 85% 20%, rgba(34,211,238,.20), transparent 35%),
+                    linear-gradient(120deg,#102A49,#F8F7FF,#102C46);
+        padding:32px 28px; border-radius:22px; border:1px solid #ECEAF8;
+        box-shadow:0 0 26px rgba(34,211,238,.12); margin-bottom:22px;
+    }
+    .learning-hero h1 { color:#0F0F2D; font-size:36px; font-weight:850; margin:0 0 6px 0; }
+    .learning-hero p { color:#4F46E5; font-size:14px; }
+    .eyebrow { color:#4F46E5; font-size:11px; letter-spacing:2px; font-weight:800; }
+    .section-title { color:#0F0F2D; font-size:23px; font-weight:800; margin:22px 0 14px; }
+    </style>
+    <div class="learning-hero">
+      <div class="eyebrow">AB SCHOOL LOOP AI · LEARNING INTELLIGENCE</div>
+      <h1>🎓 Learning Dashboard</h1>
+      <p>School performance · Learning portfolio · Academic growth</p>
+      <strong>Learn • Apply • Improve • Achieve</strong>
     </div>
     """, unsafe_allow_html=True)
 
-
-# ============================================================
-# END OF LEARNING DASHBOARD
-# ============================================================
-# render_learning_dashboard()
+    _render_academic_overview(user, supabase_client)
+    st.divider()
+    _render_learning_portfolio()
+    st.markdown("""
+    <div style="text-align:center;padding:22px;color:#4F46E5;border-top:1px solid #ECEAF8;margin-top:28px;">
+      <strong>∞ AB SCHOOL LOOP AI</strong><br>
+      <span style="color:#77758F;">Learn • Grow • Thrive</span>
+    </div>
+    """, unsafe_allow_html=True)
