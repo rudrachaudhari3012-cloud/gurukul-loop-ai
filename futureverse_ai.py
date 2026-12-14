@@ -27,7 +27,7 @@ try:
 except Exception:  # Core UI remains usable without the optional SDK.
     Groq = None
 
-MODULE_NAME = "FUTUREVERSE AI"
+MODULE_NAME = "Apex AI"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 MAX_RECORDS = 100
 
