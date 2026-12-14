@@ -2,19 +2,18 @@
 # AB SCHOOL LOOP AI - HEALTH POWER AI
 # Student wellness learning dashboard (sensor-free, non-diagnostic)
 # Compatible integration: render_health_power(st, student_id=...)
+# Groq AI: set GROQ_API_KEY and GROQ_MODEL in Streamlit Secrets.
+# External AI stays disabled until HEALTH_AI_CONSENT_ENABLED=true after school consent review.
 # ============================================================
 from pathlib import Path
 from datetime import date, datetime, timedelta
 import io
 import csv
+import json
 import math
 import random
 import struct
 import wave
-import os
-import json
-import urllib.request
-import urllib.error
 import streamlit as st
 import pandas as pd
 
@@ -140,110 +139,6 @@ MIND_QUESTIONS = [
 
 
 
-
-def _groq_api_key():
-    """Read the Groq key from Streamlit secrets or the environment; never display it."""
-    try:
-        key = st.secrets.get("GROQ_API_KEY", "")
-    except Exception:
-        key = ""
-    return str(key or os.getenv("GROQ_API_KEY", "")).strip()
-
-
-def _mind_history_summary(history):
-    """Summarise prior practice records without treating them as an IQ measure."""
-    categories = {
-        "Logic": "logic_score",
-        "Pattern Recognition": "pattern_score",
-        "Memory": "memory_score",
-        "Reasoning": "reasoning_score",
-    }
-    summary = {"attempts": 0, "category_averages": {}, "latest": {}}
-    if history is None or history.empty:
-        return summary
-    summary["attempts"] = int(len(history))
-    for label, column in categories.items():
-        if column in history.columns:
-            values = pd.to_numeric(history[column], errors="coerce").dropna()
-            if not values.empty:
-                summary["category_averages"][label] = round(float(values.head(10).mean()), 2)
-                summary["latest"][label] = int(values.iloc[0])
-    return summary
-
-
-def _generate_mind_questions(history):
-    """Ask Groq for a fresh balanced practice quiz, adapting gently to past results."""
-    api_key = _groq_api_key()
-    if not api_key:
-        # Safe offline fallback: preserve the quiz functionality if Groq is unavailable.
-        fallback = [
-            {"category": c, "question": q, "options": list(opts), "answer_index": int(correct)}
-            for c, q, opts, correct in MIND_QUESTIONS
-        ]
-        random.shuffle(fallback)
-        return fallback, "Offline question bank (Groq key not configured)"
-
-    profile = _mind_history_summary(history)
-    prompt = f"""Create a fresh educational reasoning practice quiz for a school student.
-Use this previous practice history only to choose a suitable level and focus: {json.dumps(profile)}
-Return exactly 16 NEW questions, 4 in each category: Logic, Pattern Recognition, Memory, Reasoning.
-Adapt difficulty gently: categories with lower recent average should get clear foundational questions;
-categories with higher recent average can get moderately more challenging questions. Do not label
-the student as intelligent/unintelligent and do not estimate IQ. Do not repeat common examples.
-Each question must have exactly four distinct options and exactly one correct answer.
-For Memory questions, include all information needed in the question itself (no hidden timed recall).
-Return ONLY valid JSON in this exact shape:
-{{"questions":[{{"category":"Logic","question":"...","options":["...","...","...","..."],"answer_index":0}}]}}
-answer_index is zero-based. Use age-appropriate, non-sensitive school-level content."""
-    body = {
-        "model": os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
-        "temperature": 0.85,
-        "max_tokens": 5000,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": "You create accurate, original, age-appropriate educational practice questions. Follow the requested JSON schema exactly."},
-            {"role": "user", "content": prompt},
-        ],
-    }
-    request = urllib.request.Request(
-        "https://api.groq.com/openai/v1/chat/completions",
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=45) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-        content = payload["choices"][0]["message"]["content"]
-        generated = json.loads(content)
-        questions = generated.get("questions", [])
-        allowed = {"Logic", "Pattern Recognition", "Memory", "Reasoning"}
-        valid = []
-        for item in questions:
-            category = str(item.get("category", "")).strip()
-            question = str(item.get("question", "")).strip()
-            options = item.get("options")
-            answer_index = item.get("answer_index")
-            if (category in allowed and question and isinstance(options, list) and len(options) == 4
-                    and all(isinstance(x, str) and x.strip() for x in options)
-                    and isinstance(answer_index, int) and 0 <= answer_index < 4):
-                valid.append({"category": category, "question": question,
-                              "options": [x.strip() for x in options],
-                              "answer_index": answer_index})
-        counts = {category: sum(q["category"] == category for q in valid) for category in allowed}
-        if len(valid) != 16 or any(counts[c] != 4 for c in allowed):
-            raise ValueError("Groq returned an incomplete or invalid quiz")
-        return valid, "Fresh questions generated by Groq AI"
-    except Exception as exc:
-        # Keep the test usable if the API is temporarily unavailable.
-        fallback = [
-            {"category": c, "question": q, "options": list(opts), "answer_index": int(correct)}
-            for c, q, opts, correct in MIND_QUESTIONS
-        ]
-        random.shuffle(fallback)
-        return fallback, f"Offline question bank (Groq temporarily unavailable: {type(exc).__name__})"
-
-
 def _make_insights(activity, sleep, food, bmi, music, mind):
     tips = []
     if activity.empty:
@@ -265,67 +160,6 @@ def _make_insights(activity, sleep, food, bmi, music, mind):
         tips.append(("Mind Skills", f"You got {last}/16 correct in your latest Mind Skills practice. Comparing attempts can help you track learning."))
     return tips
 
-
-
-def _activity_next_steps(activity):
-    """Create transparent, supportive next-step suggestions from saved activity logs."""
-    if activity is None or activity.empty:
-        return [
-            "Save your first activity record to receive suggestions based on your own routine.",
-            "Start with an activity you enjoy, such as walking, cycling, stretching, dance, or a sport.",
-            "Begin comfortably and take breaks whenever needed."
-        ]
-
-    frame = activity.copy()
-    if "minutes" in frame.columns:
-        frame["minutes"] = pd.to_numeric(frame["minutes"], errors="coerce").fillna(0)
-    else:
-        frame["minutes"] = 0
-
-    total = int(frame["minutes"].sum())
-    count = len(frame)
-    suggestions = []
-
-    if total < 60:
-        suggestions.append(
-            f"You have saved {total} minutes across {count} activity record(s) in the last 7 days. "
-            "If it feels comfortable, try adding a short session of an activity you enjoy on another day."
-        )
-    elif total < 150:
-        suggestions.append(
-            f"You have saved {total} activity minutes this week. Keep a comfortable routine and try a different enjoyable activity for variety."
-        )
-    else:
-        suggestions.append(
-            f"You have saved {total} activity minutes this week. Keep listening to your body; variety, recovery, and rest days are important too."
-        )
-
-    if "activity" in frame.columns:
-        kinds = frame["activity"].dropna().astype(str)
-        if not kinds.empty:
-            common = kinds.value_counts()
-            favourite = common.index[0]
-            suggestions.append(
-                f"Your most-recorded activity is {favourite}. You can continue it if you enjoy it, or gently try another option such as stretching, cycling, dance, or a sport."
-            )
-            if len(common) == 1:
-                suggestions.append(
-                    "Your saved records show one activity type so far. Trying different enjoyable movements can help add variety."
-                )
-
-    if "outdoor" in frame.columns:
-        outdoor_values = pd.to_numeric(frame["outdoor"], errors="coerce").fillna(0)
-        if len(outdoor_values) and int(outdoor_values.sum()) == 0:
-            suggestions.append(
-                "No outdoor activity is marked in these records. If it is safe and convenient, you could try a short outdoor walk or game."
-            )
-        elif len(outdoor_values) and int(outdoor_values.sum()) > 0:
-            suggestions.append(
-                "You have recorded outdoor movement too. Choose a safe place, suitable weather, and comfortable conditions."
-            )
-
-    suggestions.append("Do not try to make up missed activity all at once. Comfort, enjoyment, and regular rest matter.")
-    return suggestions
 
 
 def _bmi_growth_report(age):
@@ -372,6 +206,192 @@ def _mind_history_profile(total, total_questions=16):
         return "Developing practice result"
     return "Practice opportunity"
 
+
+def _health_summary_for_ai(activity, sleep, food, music, mind):
+    """Build a small, identifier-free summary; never send raw logs or student IDs."""
+    activity_minutes = int(activity["minutes"].fillna(0).sum()) if not activity.empty and "minutes" in activity else 0
+    sleep_average = round(float(sleep["duration"].dropna().mean()), 1) if not sleep.empty and "duration" in sleep and sleep["duration"].notna().any() else None
+    mind_average = round(float(mind["total_score"].dropna().mean()), 1) if not mind.empty and "total_score" in mind and mind["total_score"].notna().any() else None
+    return {
+        "period": "recent 7-day records",
+        "activity_minutes_total": activity_minutes,
+        "activity_record_count": int(len(activity)),
+        "sleep_average_hours": sleep_average,
+        "sleep_record_count": int(len(sleep)),
+        "food_learning_entry_count": int(len(food)),
+        "music_session_count": int(len(music)),
+        "mind_practice_attempt_count": int(len(mind)),
+        "mind_practice_average_score_out_of_16": mind_average,
+        "data_note": "Student-entered records; missing values mean not recorded, not zero."
+    }
+
+
+def _rule_based_wellness_advice(summary):
+    """Transparent fallback used whenever Groq is not enabled or unavailable."""
+    tips = []
+    if summary["activity_record_count"] == 0:
+        tips.append("No activity records were found. If you like, record a comfortable activity you enjoy; rest is important too.")
+    else:
+        tips.append(
+            f"You recorded {summary['activity_minutes_total']} activity minutes across "
+            f"{summary['activity_record_count']} entries. Keep choosing movement that feels comfortable."
+        )
+    if summary["sleep_average_hours"] is None:
+        tips.append("There are no sleep records in this period. Recording a routine may help you notice patterns.")
+    else:
+        tips.append(
+            f"Your recorded average sleep was {summary['sleep_average_hours']} hours. "
+            "A regular sleep routine can be useful; individual sleep needs vary."
+        )
+    tips.append(
+        f"You saved {summary['food_learning_entry_count']} food-learning entries. "
+        "Keep learning about variety and nutrients; avoid labelling foods as always good or bad."
+    )
+    if summary["mind_practice_attempt_count"]:
+        tips.append(
+            f"You completed {summary['mind_practice_attempt_count']} Mind Skills practice attempt(s). "
+            "These are learning activities, not IQ measurements."
+        )
+    else:
+        tips.append("Mind Skills is optional practice, not an IQ test.")
+    return tips
+
+
+def _generate_groq_wellness_insights(summary):
+    """
+    Generate educational suggestions with Groq.
+    Only an aggregate summary is sent; no name, student ID, notes, exact dates,
+    BMI, height, weight, or raw database rows are included.
+    """
+    try:
+        api_key = st.secrets.get("GROQ_API_KEY", "")
+        if not api_key:
+            return None, "GROQ_API_KEY is not configured in Streamlit Secrets."
+        try:
+            from groq import Groq
+        except ImportError:
+            return None, "The Groq Python package is missing. Add groq to requirements.txt."
+
+        model = st.secrets.get("GROQ_MODEL", "llama-3.3-70b-versatile")
+        client = Groq(api_key=api_key, timeout=25.0, max_retries=1)
+        response = client.chat.completions.create(
+            model=model,
+            temperature=0.3,
+            max_tokens=700,
+            response_format={"type": "json_object"},
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an educational student-wellness guide. "
+                        "Return valid JSON with keys summary (string), observations (array of strings), "
+                        "suggestions (array of strings), and disclaimer (string). "
+                        "Use supportive, non-judgmental language. Never diagnose, predict disease, "
+                        "score health, recommend weight loss, restrict food, or claim that a habit caused "
+                        "academic performance. Do not invent missing data. Explain that records are "
+                        "self-reported and that this is educational guidance, not medical advice. "
+                        "Keep suggestions practical, balanced, and age-appropriate."
+                    )
+                },
+                {
+                    "role": "user",
+                    "content": "Create a short wellness learning insight from this anonymized aggregate summary:\n"
+                               + json.dumps(summary, ensure_ascii=False)
+                }
+            ],
+        )
+        raw = response.choices[0].message.content or "{}"
+        result = json.loads(raw)
+        if not isinstance(result, dict):
+            raise ValueError("Groq response was not a JSON object.")
+        if not isinstance(result.get("summary"), str):
+            raise ValueError("Missing summary.")
+        if not isinstance(result.get("observations"), list):
+            result["observations"] = []
+        if not isinstance(result.get("suggestions"), list):
+            result["suggestions"] = []
+        if not isinstance(result.get("disclaimer"), str):
+            result["disclaimer"] = "Educational wellness guidance only; not a medical assessment."
+        result["observations"] = [str(x)[:350] for x in result["observations"][:5]]
+        result["suggestions"] = [str(x)[:350] for x in result["suggestions"][:5]]
+        result["summary"] = result["summary"][:700]
+        return result, None
+    except Exception as exc:
+        # Do not expose keys, request payloads, or raw provider error details.
+        return None, f"Groq could not generate an insight ({type(exc).__name__}). Rule-based insights remain available."
+
+
+def _render_groq_wellness_tab(st, activity, sleep, food, music, mind):
+    st.subheader("✨ Health Power Intelligence · Groq AI")
+    st.write(
+        "Hybrid intelligence: transparent Python rules + Groq-generated educational explanations. "
+        "This is not a medical tool."
+    )
+    summary = _health_summary_for_ai(activity, sleep, food, music, mind)
+
+    st.markdown("#### Your recent data coverage")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Activity entries", summary["activity_record_count"])
+    c2.metric("Sleep entries", summary["sleep_record_count"])
+    c3.metric("Food learning", summary["food_learning_entry_count"])
+    st.caption("Only aggregate counts and averages are prepared for AI. BMI values, identity, notes and raw records are excluded.")
+
+    st.markdown("#### Rule-based insights")
+    for tip in _rule_based_wellness_advice(summary):
+        st.info(tip)
+
+    # External AI is disabled unless the school has configured its consent gate
+    # after completing its required student/parent/guardian consent process.
+    consent_gate = str(st.secrets.get("HEALTH_AI_CONSENT_ENABLED", "false")).lower() in ("1", "true", "yes")
+    if not consent_gate:
+        st.warning(
+            "Groq AI is currently disabled. The school must first complete its privacy review "
+            "and required student/parent/guardian consent process, then set "
+            "HEALTH_AI_CONSENT_ENABLED = true in Streamlit Secrets."
+        )
+        return
+
+    if st.button("✨ Generate Groq Wellness Insights", key="hp_generate_groq_insights", use_container_width=True):
+        with st.spinner("Preparing an educational insight..."):
+            result, error = _generate_groq_wellness_insights(summary)
+        if error:
+            st.warning(error)
+            st.info("Use the rule-based insights above; the rest of Health Power is unaffected.")
+        else:
+            st.session_state["hp_groq_insight_result"] = result
+            st.session_state["hp_groq_insight_summary"] = summary
+
+    result = st.session_state.get("hp_groq_insight_result")
+    if result and st.session_state.get("hp_groq_insight_summary") == summary:
+        st.markdown("#### Groq AI explanation")
+        st.write(result["summary"])
+        if result["observations"]:
+            st.markdown("**Observations**")
+            for item in result["observations"]:
+                st.markdown(f"- {item}")
+        if result["suggestions"]:
+            st.markdown("**Suggestions**")
+            for item in result["suggestions"]:
+                st.markdown(f"- {item}")
+        st.caption(result["disclaimer"])
+
+
+def _safe_table_rows_for_student(client, table, student_id, columns, limit=500):
+    """Read only one student's permitted rows; never download the whole school table."""
+    try:
+        return (
+            client.table(table)
+            .select(columns)
+            .eq("student_id", str(student_id))
+            .order("created_at", desc=True)
+            .limit(limit)
+            .execute().data or []
+        )
+    except Exception:
+        return []
+
+
+
 def render_health_power(st, student_id=None, supabase_client=None):
     """Render Health Power inside the authenticated AB SCHOOL LOOP AI app."""
     global _SUPABASE
@@ -395,7 +415,6 @@ def render_health_power(st, student_id=None, supabase_client=None):
     bmi = _recent(sid, "bmi_logs", "log_date, age, height_cm, weight_kg, bmi")
     music = _recent(sid, "music_logs", "log_date, sound_type, duration_minutes")
     mind = _recent(sid, "mind_skill_logs", "log_date, logic_score, pattern_score, memory_score, reasoning_score, total_score, total_questions", order="log_date DESC, id DESC")
-    mind_history = _recent(sid, "mind_skill_logs", "log_date, logic_score, pattern_score, memory_score, reasoning_score, total_score, total_questions", days=3650, order="log_date DESC, id DESC")
     activity_total = int(activity.minutes.sum()) if not activity.empty else 0
     sleep_avg = float(sleep.duration.mean()) if not sleep.empty else None
     m1,m2,m3,m4 = st.columns(4)
@@ -412,7 +431,7 @@ def render_health_power(st, student_id=None, supabase_client=None):
         st.write("Record your daily movement. No sensor is needed.")
         with st.form("hp_activity_form", clear_on_submit=True):
             d = st.date_input("Activity date", date.today(), key="hp_act_date")
-            kind = st.selectbox("Choose activity", ["Walking", "Cycling", "Outdoor play", "Stretching", "Dance", "Yoga", "Sports", "Other"], key="hp_act_kind", index=0)
+            kind = st.segmented_control("Choose activity", ["Walking", "Cycling", "Outdoor play", "Stretching", "Dance", "Yoga", "Sports", "Other"], key="hp_act_kind", default="Walking")
             mins = st.number_input("Duration (minutes)", 1, 300, 15, 5, key="hp_act_mins")
             outdoors = st.checkbox("Outdoor activity", key="hp_act_out")
             submit = st.form_submit_button("Save Activity", use_container_width=True)
@@ -423,11 +442,6 @@ def render_health_power(st, student_id=None, supabase_client=None):
             st.dataframe(activity.rename(columns={"log_date":"Date","activity":"Activity","minutes":"Minutes","outdoor":"Outdoor"}), use_container_width=True, hide_index=True)
             st.bar_chart(activity.groupby("log_date").minutes.sum())
         else: st.info("No activity records yet. Add one above.")
-
-        st.markdown("### ✨ Your Next Activity Suggestions")
-        st.caption("Suggestions are generated from your saved activity records from the last 7 days.")
-        for suggestion in _activity_next_steps(activity):
-            st.info(suggestion)
 
     # Sleep
     with tabs[1]:
@@ -454,12 +468,12 @@ def render_health_power(st, student_id=None, supabase_client=None):
     # Smart Food
     with tabs[2]:
         st.subheader("🥗 Smart Food Learning")
-        selected = st.selectbox("Explore food category", list(FOOD_LIBRARY), key="hp_food_select", index=0)
+        selected = st.segmented_control("Explore food category", list(FOOD_LIBRARY), key="hp_food_select", default=list(FOOD_LIBRARY)[0])
         group, detail, tip = FOOD_LIBRARY[selected]
         st.markdown(f"### {selected}"); st.info(f"**Nutrient group:** {group}\n\n{detail}\n\n**Learning tip:** {tip}")
         with st.form("hp_food_form", clear_on_submit=True):
             fd = st.date_input("Entry date", date.today(), key="hp_food_date")
-            meal = st.selectbox("Meal", ["Breakfast","Lunch","Snack","Dinner"], key="hp_food_meal", index=0)
+            meal = st.segmented_control("Meal", ["Breakfast","Lunch","Snack","Dinner"], key="hp_food_meal", default="Breakfast")
             note = st.text_input("Optional learning note", max_chars=300, key="hp_food_note")
             sf = st.form_submit_button("Save Food Learning", use_container_width=True)
             if sf:
@@ -504,7 +518,7 @@ def render_health_power(st, student_id=None, supabase_client=None):
         sound_options = {"Calm Ambient":"memory_booster_ambient.wav", "Soft Nature":"soft_nature.wav", "Focus Background":"focus_background.wav"}
         available = {label: ASSETS_DIR / fname for label,fname in sound_options.items() if (ASSETS_DIR/fname).is_file()}
         if available:
-            chosen = st.selectbox("Choose your audio", list(available), key="hp_music_sound", index=0)
+            chosen = st.segmented_control("Choose your audio", list(available), key="hp_music_sound", default=list(available)[0])
             st.audio(str(available[chosen]))
             st.caption("Use a comfortable volume and take breaks. Start a session before listening, then finish it to save the elapsed time to your report.")
             music_session_key = f"hp_music_session_{sid}"
@@ -534,114 +548,54 @@ def render_health_power(st, student_id=None, supabase_client=None):
 
     # Mind Skills
     with tabs[5]:
-        st.subheader("🧠 Mind Skills Practice Test")
-        st.caption("A fresh 16-question practice set is generated for each attempt. Results show practice progress only; they are not an IQ score or a measure of intelligence.")
-        if "hp_mind_attempt" not in st.session_state:
-            st.session_state.hp_mind_attempt = 0
+        st.subheader("🧠 Mind Skills & Intelligence Practice Test")
+        st.caption("16 original practice questions: Logic, Pattern Recognition, Memory and Reasoning. Not a standardized IQ test.")
+        if "hp_mind_attempt" not in st.session_state: st.session_state.hp_mind_attempt = 0
         attempt = st.session_state.hp_mind_attempt
         already_saved = st.session_state.get("hp_mind_saved_attempt") == attempt
-
-        # Generate once per attempt; retain questions across Streamlit reruns.
-        question_key = f"hp_mind_questions_{sid}"
-        source_key = f"hp_mind_question_source_{sid}"
-        attempt_key = f"hp_mind_questions_attempt_{sid}"
-        if st.session_state.get(attempt_key) != attempt or question_key not in st.session_state:
-            with st.spinner("Preparing your new Mind Skills quiz..."):
-                generated_questions, generated_source = _generate_mind_questions(mind_history)
-            st.session_state[question_key] = generated_questions
-            st.session_state[source_key] = generated_source
-            st.session_state[attempt_key] = attempt
-        quiz_questions = st.session_state[question_key]
-        st.caption(st.session_state.get(source_key, "Practice questions"))
-
-        history_profile = _mind_history_summary(mind_history)
-        if history_profile["attempts"]:
-            st.info(f"Your quiz level is selected using {history_profile['attempts']} previous saved attempt(s). The category-wise history helps choose what to practise next.")
-        else:
-            st.info("This is your starting practice attempt. Future quizzes will use your saved results to adjust question difficulty.")
-
-        with st.form(f"hp_mind_test_form_{sid}_{attempt}"):
-            answers = []
-            for i, item in enumerate(quiz_questions):
-                st.markdown(f"**Q{i+1}. ({item['category']}) {item['question']}**")
-                answers.append(st.selectbox(
-                    "Choose an answer", options=item["options"], index=None,
-                    placeholder="Select an answer", key=f"hp_mind_answer_{sid}_{attempt}_{i}",
-                    label_visibility="collapsed"
-                ))
-            submit_test = st.form_submit_button("Submit Practice Test", use_container_width=True, disabled=already_saved)
-
+        with st.form("hp_mind_test_form"):
+            answers=[]
+            for i,(cat,q,opts,correct) in enumerate(MIND_QUESTIONS):
+                st.markdown(f"**Q{i+1}. ({cat}) {q}**")
+                answers.append(st.segmented_control("Choose an answer", options=opts, key=f"hp_mind_answer_{attempt}_{i}", label_visibility="collapsed"))
+            submit_test=st.form_submit_button("Submit Practice Test",use_container_width=True,disabled=already_saved)
         if submit_test:
-            if any(answer is None for answer in answers):
+            if any(a is None for a in answers):
                 st.warning("Please select answers for all 16 questions before submitting.")
             else:
-                scores = {"Logic": 0, "Pattern Recognition": 0, "Memory": 0, "Reasoning": 0}
-                for answer, item in zip(answers, quiz_questions):
-                    if item["options"].index(answer) == item["answer_index"]:
-                        scores[item["category"]] += 1
-                total = sum(scores.values())
-                st.session_state.hp_mind_result = {"scores": scores, "total": total, "answers": answers}
-                st.session_state.hp_mind_saved_attempt = attempt
-                _insert("mind_skill_logs", {
-                    "student_id": sid, "log_date": today,
-                    "logic_score": scores["Logic"],
-                    "pattern_score": scores["Pattern Recognition"],
-                    "memory_score": scores["Memory"],
-                    "reasoning_score": scores["Reasoning"],
-                    "total_score": total, "total_questions": len(quiz_questions),
-                    "created_at": datetime.now().isoformat(timespec="seconds")
-                })
-                st.rerun()
-
-        result = st.session_state.get("hp_mind_result")
-        if result and st.session_state.get("hp_mind_saved_attempt") == attempt:
-            st.markdown("### Your Practice Result")
-            st.metric("Correct Answers", f"{result['total']}/16", f"{result['total']/16*100:.0f}%")
-            cols = st.columns(4)
-            for col, (category, score) in zip(cols, result["scores"].items()):
-                col.metric(category, f"{score}/4")
-            st.markdown("#### What to practise next")
-            tips = {
-                "Logic": "Try short deduction puzzles and explain each step in your own words.",
-                "Pattern Recognition": "Practise number, letter and shape patterns; describe the rule you notice.",
-                "Memory": "Try short recall exercises and review information after a break.",
-                "Reasoning": "Work through everyday maths and explain why each answer makes sense.",
-            }
-            weakest = min(result["scores"], key=result["scores"].get)
-            st.info(f"Suggested focus: {weakest}. {tips[weakest]}")
-            for category, score in result["scores"].items():
-                st.write(f"**{category}: {score}/4** — {tips[category]}")
-            st.caption("This result reflects only this practice set. It does not measure IQ, intelligence, or a person's overall ability.")
-
-        if not mind_history.empty:
-            st.markdown("#### Previous practice progress")
-            recent_history = mind_history.head(10).copy()
-            recent_history["total_score"] = pd.to_numeric(recent_history["total_score"], errors="coerce")
-            st.line_chart(recent_history.iloc[::-1].set_index("log_date")[["total_score"]])
-            st.dataframe(recent_history.rename(columns={
-                "log_date": "Date", "logic_score": "Logic /4",
-                "pattern_score": "Patterns /4", "memory_score": "Memory /4",
-                "reasoning_score": "Reasoning /4", "total_score": "Total /16",
-                "total_questions": "Questions"
-            }), use_container_width=True, hide_index=True)
-
-        if already_saved:
-            if st.button("Generate a New Quiz", key=f"hp_new_mind_attempt_{sid}", use_container_width=True):
+                scores={"Logic":0,"Pattern Recognition":0,"Memory":0,"Reasoning":0}
+                for a,(cat,q,question_options,correct) in zip(answers,MIND_QUESTIONS):
+                    if question_options.index(a)==correct: scores[cat]+=1
+                total=sum(scores.values())
+                st.session_state.hp_mind_result={"scores":scores,"total":total,"answers":answers}
+                st.session_state.hp_mind_saved_attempt=attempt
+                _insert("mind_skill_logs", {"student_id":sid,"log_date":today,"logic_score":scores["Logic"],"pattern_score":scores["Pattern Recognition"],"memory_score":scores["Memory"],"reasoning_score":scores["Reasoning"],"total_score":total,"total_questions":16,"created_at":datetime.now().isoformat(timespec="seconds")})
+        result=st.session_state.get("hp_mind_result")
+        if result:
+            st.markdown("### Practice Result & Learning Profile")
+            st.metric("Correct Answers",f"{result['total']}/16",f"{result['total']/16*100:.0f}%")
+            cols=st.columns(4)
+            for col,(cat,score) in zip(cols,result["scores"].items()): col.metric(cat,f"{score}/4")
+            profile, focus, tips = _mind_practice_profile(result["total"], result["scores"])
+            st.markdown(f"**Practice profile:** {profile}")
+            st.markdown("#### Suggestions")
+            st.markdown(f"• {focus}")
+            for cat, score in result["scores"].items():
+                st.markdown(f"• **{cat} ({score}/4):** {tips[cat]}")
+            st.caption("This is a short learning practice quiz. It does not measure IQ or determine intelligence.")
+            if st.button("Start a new practice attempt",key="hp_new_mind_attempt"):
                 st.session_state.hp_mind_attempt = attempt + 1
-                st.session_state.pop("hp_mind_result", None)
+                st.session_state.pop("hp_mind_result",None)
                 st.rerun()
+        if not mind.empty:
+            st.markdown("#### Previous attempts")
+            st.dataframe(mind.rename(columns={"log_date":"Date","logic_score":"Logic /4","pattern_score":"Patterns /4","memory_score":"Memory /4","reasoning_score":"Reasoning /4","total_score":"Total /16","total_questions":"Questions"}),use_container_width=True,hide_index=True)
 
 
-    # AI Insights
+    # AI Insights — transparent rules + optional Groq explanation
     with tabs[6]:
-        st.subheader("✨ AI Insights")
-        st.write("Transparent rule-based insights from your own recent records (not a trained ML model).")
-        for heading,message in _make_insights(activity,sleep,food,bmi,music,mind):
-            st.markdown(f"**{heading}**"); st.info(message)
-        st.markdown("### 🏃 What should you do next?")
-        for suggestion in _activity_next_steps(activity):
-            st.info(suggestion)
-        st.caption("Suggestions are educational and non-diagnostic. Only the current student's records are used.")
+        _render_groq_wellness_tab(st, activity, sleep, food, music, mind)
+        st.caption("No medical diagnosis, health-risk prediction, IQ score, or weight advice is generated.")
 
     # Growth Report - last tab
     with tabs[7]:
@@ -679,43 +633,88 @@ def render_health_power(st, student_id=None, supabase_client=None):
 
 
 def render_health_teacher_report(st, students, supabase_client=None):
-    """Read-only cloud summary for authorized school staff."""
-    st.markdown("### Health Power · Student Activity Overview")
+    """
+    Privacy-conscious, read-only school overview.
+    Displays class/school aggregates only; does not show individual sleep,
+    food, BMI, music, or mind-skill records.
+    """
+    st.markdown("### Health Power · School Wellness Overview")
     if not students:
         st.info("No student accounts are available yet.")
         return
     if supabase_client is None:
         st.warning("Supabase is not connected; Health Power report is unavailable.")
         return
-    tables = ["activity_logs", "sleep_logs", "food_logs", "music_logs", "mind_skill_logs"]
-    all_rows = {}
+
+    # A minimum cohort size reduces the risk of identifying a student's records.
+    MIN_COHORT = 5
+    if len(students) < MIN_COHORT:
+        st.info(
+            f"Aggregate report is hidden until at least {MIN_COHORT} students are included. "
+            "This protects student privacy."
+        )
+        return
+
+    activity_rows = []
+    sleep_rows = []
+    food_count = 0
+    music_count = 0
+    mind_count = 0
+    students_with_any_data = set()
+
     try:
-        for table in tables:
-            all_rows[table] = supabase_client.table(table).select("*").order("created_at", desc=True).limit(10000).execute().data or []
-        summaries = []
         for student in students:
-            sid = str(student.get("id", ""))
-            mine = {name: [r for r in rows if str(r.get("student_id", "")) == sid] for name, rows in all_rows.items()}
-            activity = mine["activity_logs"]
-            dates = [r.get("created_at", "") for rows in mine.values() for r in rows if r.get("created_at")]
-            summaries.append({
-                "Student": student.get("full_name", "Student"),
-                "Class": student.get("grade", ""),
-                "Activity entries": len(activity),
-                "Activity minutes": sum(int(r.get("minutes") or 0) for r in activity),
-                "Sleep entries": len(mine["sleep_logs"]),
-                "Food learning": len(mine["food_logs"]),
-                "Music sessions saved": len(mine["music_logs"]),
-                "Mind practice attempts": len(mine["mind_skill_logs"]),
-                "Last saved activity": max(dates) if dates else "—",
-            })
-        if summaries:
-            st.dataframe(pd.DataFrame(summaries), use_container_width=True, hide_index=True)
-            st.caption("Read-only summary of saved Health Power records. Music duration is based on the student's recorded session.")
-        else:
-            st.info("No Health Power records are available.")
+            sid = str(student.get("id", "")).strip()
+            if not sid:
+                continue
+            a = _safe_table_rows_for_student(
+                supabase_client, "activity_logs", sid, "student_id,minutes,created_at", 500
+            )
+            s = _safe_table_rows_for_student(
+                supabase_client, "sleep_logs", sid, "student_id,duration,created_at", 500
+            )
+            f = _safe_table_rows_for_student(
+                supabase_client, "food_logs", sid, "student_id,created_at", 500
+            )
+            m = _safe_table_rows_for_student(
+                supabase_client, "music_logs", sid, "student_id,created_at", 500
+            )
+            q = _safe_table_rows_for_student(
+                supabase_client, "mind_skill_logs", sid, "student_id,total_score,created_at", 500
+            )
+            if any(rows is None for rows in (a, s, f, m, q)):
+                st.warning("The aggregate report could not read one or more tables under the current Supabase permissions. No partial totals are shown.")
+                return
+            if a or s or f or m or q:
+                students_with_any_data.add(sid)
+            activity_rows.extend(a)
+            sleep_rows.extend(s)
+            food_count += len(f)
+            music_count += len(m)
+            mind_count += len(q)
+
+        # Only aggregate metrics are rendered. No student names or per-student rows.
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Students in cohort", len(students))
+        c2.metric("Students with records", len(students_with_any_data))
+        c3.metric("Food-learning entries", food_count)
+        c4.metric("Mind practice attempts", mind_count)
+
+        total_activity = sum(int(r.get("minutes") or 0) for r in activity_rows)
+        sleep_values = [float(r["duration"]) for r in sleep_rows if r.get("duration") is not None]
+        avg_sleep = (sum(sleep_values) / len(sleep_values)) if sleep_values else None
+        a1, a2, a3 = st.columns(3)
+        a1.metric("Recorded activity minutes", total_activity)
+        a2.metric("Sleep entries", len(sleep_rows))
+        a3.metric("Average recorded sleep", f"{avg_sleep:.1f} hrs" if avg_sleep is not None else "—")
+        st.caption(
+            "School-level aggregate only. These are self-reported participation records, "
+            "not measures of student health or academic ability. BMI and private notes are excluded."
+        )
     except Exception as exc:
-        st.warning(f"Health Power cloud report unavailable: {type(exc).__name__}")
+        st.warning(f"Health Power aggregate report unavailable: {type(exc).__name__}")
+
+
 
 
 if __name__ == "__main__":
