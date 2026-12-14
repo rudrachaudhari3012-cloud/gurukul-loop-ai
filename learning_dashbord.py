@@ -42,14 +42,23 @@ def show_learning_dashboard():
     # SESSION STATE
     # --------------------------------------------------------
 
-    if "learning_stream" not in st.session_state:
-        st.session_state.learning_stream = None
-
     if "learning_scores" not in st.session_state:
         st.session_state.learning_scores = {}
 
     if "learning_plan" not in st.session_state:
         st.session_state.learning_plan = False
+
+    # Learning Portfolio data (kept in Streamlit session state)
+    portfolio_defaults = {
+        "portfolio_projects": [],
+        "portfolio_skills": [],
+        "portfolio_achievements": [],
+        "portfolio_history": [],
+        "portfolio_showcase": []
+    }
+    for state_key, default_value in portfolio_defaults.items():
+        if state_key not in st.session_state:
+            st.session_state[state_key] = default_value.copy()
 
     # --------------------------------------------------------
     # PREMIUM CSS
@@ -237,95 +246,24 @@ def show_learning_dashboard():
     """, unsafe_allow_html=True)
 
     # --------------------------------------------------------
-    # STREAM SELECTION
+    # SUBJECTS (STREAM SELECTION REMOVED)
     # --------------------------------------------------------
 
     st.markdown(
-        '<div class="section-title">🚀 Choose Your Science Stream</div>',
+        '<div class="section-title">📚 Your Learning Subjects</div>',
         unsafe_allow_html=True
     )
-
     st.caption(
-        "Select your stream to unlock your personalized learning dashboard."
+        "Track your progress across your learning subjects."
     )
 
-    c1, c2, c3 = st.columns(3)
-
-    with c1:
-        if st.button("⚛️ PCM", use_container_width=True):
-            st.session_state.learning_stream = "PCM"
-            st.rerun()
-
-    with c2:
-        if st.button("🧬 PCB", use_container_width=True):
-            st.session_state.learning_stream = "PCB"
-            st.rerun()
-
-    with c3:
-        if st.button("🔬 PCMB", use_container_width=True):
-            st.session_state.learning_stream = "PCMB"
-            st.rerun()
-
-    # --------------------------------------------------------
-    # STREAM DETAILS
-    # --------------------------------------------------------
-
-    stream = st.session_state.learning_stream
-
-    if stream is None:
-
-        st.info(
-            "👆 Select PCM, PCB or PCMB to open your Learning Dashboard."
-        )
-
-        st.markdown("""
-        <div class="premium-panel">
-
-        <h2 style="color:#4F46E5;text-align:center;">
-        YOUR FUTURE STARTS HERE
-        </h2>
-
-        <p style="color:#77758F;text-align:center;">
-        Personalized Learning • Smart Progress Tracking
-        • Better Performance
-        </p>
-
-        </div>
-        """, unsafe_allow_html=True)
-
-        return
-
-    subjects_by_stream = {
-        "PCM": [
-            ("Physics", "⚛️", CYAN),
-            ("Chemistry", "🧪", MINT),
-            ("Mathematics", "📐", PURPLE),
-            ("English", "📖", GOLD)
-        ],
-
-        "PCB": [
-            ("Physics", "⚛️", CYAN),
-            ("Chemistry", "🧪", MINT),
-            ("Biology", "🧬", PURPLE),
-            ("English", "📖", GOLD)
-        ],
-
-        "PCMB": [
-            ("Physics", "⚛️", CYAN),
-            ("Chemistry", "🧪", MINT),
-            ("Mathematics", "📐", PURPLE),
-            ("Biology", "🧬", GOLD),
-            ("English", "📖", "#F472B6")
-        ]
-    }
-
-    subjects = subjects_by_stream[stream]
-
-    st.success(f"Your selected stream: {stream}")
-
-    if st.button("🔄 Change Stream"):
-        st.session_state.learning_stream = None
-        st.rerun()
+    subjects = [
+        ("Physics", "⚛️", CYAN),
+        ("Chemistry", "🧪", MINT),
+        ("Mathematics", "📐", PURPLE),
+        ("Biology", "🧬", GOLD),
+        ("English", "📖", "#F472B6")
+    ]
 
     # --------------------------------------------------------
     # SUBJECT SCORES
@@ -344,7 +282,7 @@ def show_learning_dashboard():
 
     for index, (name, icon, color) in enumerate(subjects):
 
-        key = f"learning_score_{stream}_{name}"
+        key = f"learning_score_{name}"
 
         if key not in st.session_state:
             st.session_state[key] = 65
@@ -371,7 +309,7 @@ def show_learning_dashboard():
                 0,
                 100,
                 value=st.session_state[key],
-                key=f"slider_{stream}_{name}"
+                key=f"slider_{name}"
             )
 
             st.session_state[key] = score
@@ -388,7 +326,7 @@ def show_learning_dashboard():
     # --------------------------------------------------------
 
     scores = {
-        name: st.session_state[f"learning_score_{stream}_{name}"]
+        name: st.session_state[f"learning_score_{name}"]
         for name, icon, color in subjects
     }
 
@@ -603,6 +541,174 @@ def show_learning_dashboard():
 
     </div>
     """, unsafe_allow_html=True)
+
+    # --------------------------------------------------------
+    # LEARNING PORTFOLIO
+    # --------------------------------------------------------
+
+    st.markdown(
+        '<div class="section-title">🏆 Learning Portfolio</div>',
+        unsafe_allow_html=True
+    )
+    st.caption(
+        "Build a personal showcase of your projects, skills, achievements and learning journey."
+    )
+
+    with st.expander("🚀 Add a Completed Project", expanded=False):
+        project_name = st.text_input(
+            "Project name",
+            key="portfolio_project_name"
+        )
+        project_description = st.text_area(
+            "What did you create or learn?",
+            key="portfolio_project_description"
+        )
+        if st.button("➕ Add Project", key="add_portfolio_project"):
+            if project_name.strip():
+                st.session_state.portfolio_projects.append({
+                    "name": project_name.strip(),
+                    "description": project_description.strip(),
+                    "date": datetime.now().strftime("%d %b %Y")
+                })
+                st.success("Project added to your portfolio.")
+            else:
+                st.warning("Please enter a project name.")
+
+    with st.expander("🧠 Add a Learned Skill", expanded=False):
+        skill_name = st.text_input("Skill name", key="portfolio_skill_name")
+        skill_level = st.selectbox(
+            "Current level",
+            ["Beginner", "Developing", "Confident", "Advanced"],
+            key="portfolio_skill_level"
+        )
+        if st.button("➕ Add Skill", key="add_portfolio_skill"):
+            if skill_name.strip():
+                st.session_state.portfolio_skills.append({
+                    "name": skill_name.strip(),
+                    "level": skill_level,
+                    "date": datetime.now().strftime("%d %b %Y")
+                })
+                st.success("Skill added to your portfolio.")
+            else:
+                st.warning("Please enter a skill name.")
+
+    with st.expander("⭐ Add a Concept Achievement", expanded=False):
+        achievement_name = st.text_input(
+            "Concept or achievement",
+            key="portfolio_achievement_name"
+        )
+        achievement_note = st.text_area(
+            "What have you understood or achieved?",
+            key="portfolio_achievement_note"
+        )
+        if st.button("➕ Add Achievement", key="add_portfolio_achievement"):
+            if achievement_name.strip():
+                st.session_state.portfolio_achievements.append({
+                    "name": achievement_name.strip(),
+                    "note": achievement_note.strip(),
+                    "date": datetime.now().strftime("%d %b %Y")
+                })
+                st.success("Achievement added.")
+            else:
+                st.warning("Please enter a concept or achievement.")
+
+    with st.expander("📅 Record Learning History", expanded=False):
+        history_entry = st.text_area(
+            "What did you learn or work on today?",
+            key="portfolio_history_entry"
+        )
+        if st.button("➕ Save Learning Entry", key="add_portfolio_history"):
+            if history_entry.strip():
+                st.session_state.portfolio_history.append({
+                    "entry": history_entry.strip(),
+                    "date": datetime.now().strftime("%d %b %Y")
+                })
+                st.success("Learning entry saved.")
+            else:
+                st.warning("Please write a learning entry.")
+
+    with st.expander("🌟 Add to Personal Showcase", expanded=False):
+        showcase_title = st.text_input(
+            "Showcase title",
+            key="portfolio_showcase_title"
+        )
+        showcase_description = st.text_area(
+            "Describe your work",
+            key="portfolio_showcase_description"
+        )
+        showcase_link = st.text_input(
+            "Project link (optional)",
+            key="portfolio_showcase_link"
+        )
+        if st.button("➕ Add to Showcase", key="add_portfolio_showcase"):
+            if showcase_title.strip():
+                st.session_state.portfolio_showcase.append({
+                    "title": showcase_title.strip(),
+                    "description": showcase_description.strip(),
+                    "link": showcase_link.strip(),
+                    "date": datetime.now().strftime("%d %b %Y")
+                })
+                st.success("Showcase item added.")
+            else:
+                st.warning("Please enter a showcase title.")
+
+    portfolio_tabs = st.tabs([
+        "Projects", "Skills", "Achievements", "Learning History", "Showcase"
+    ])
+
+    with portfolio_tabs[0]:
+        if st.session_state.portfolio_projects:
+            for item in reversed(st.session_state.portfolio_projects):
+                st.markdown(f"**🚀 {item['name']}** · {item['date']}")
+                if item["description"]:
+                    st.write(item["description"])
+                st.divider()
+        else:
+            st.info("Your completed projects will appear here.")
+
+    with portfolio_tabs[1]:
+        if st.session_state.portfolio_skills:
+            for item in reversed(st.session_state.portfolio_skills):
+                st.markdown(f"**🧠 {item['name']}** — {item['level']}")
+                st.caption(item["date"])
+        else:
+            st.info("Your learned skills will appear here.")
+
+    with portfolio_tabs[2]:
+        if st.session_state.portfolio_achievements:
+            for item in reversed(st.session_state.portfolio_achievements):
+                st.markdown(f"**⭐ {item['name']}** · {item['date']}")
+                if item["note"]:
+                    st.write(item["note"])
+                st.divider()
+        else:
+            st.info("Your concept achievements will appear here.")
+
+    with portfolio_tabs[3]:
+        if st.session_state.portfolio_history:
+            for item in reversed(st.session_state.portfolio_history):
+                st.markdown(f"**📅 {item['date']}**")
+                st.write(item["entry"])
+                st.divider()
+        else:
+            st.info("Your learning history will appear here.")
+
+    with portfolio_tabs[4]:
+        if st.session_state.portfolio_showcase:
+            for item in reversed(st.session_state.portfolio_showcase):
+                st.markdown(f"**🌟 {item['title']}** · {item['date']}")
+                if item["description"]:
+                    st.write(item["description"])
+                if item["link"]:
+                    st.markdown(f"[Open project]({item['link']})")
+                st.divider()
+        else:
+            st.info("Your personal learning showcase will appear here.")
+
+    st.caption(
+        "Note: Portfolio entries currently remain in the active Streamlit session. "
+        "Connect this module to Supabase to make them persist across sessions and devices."
+    )
 
     # --------------------------------------------------------
     # FOOTER
