@@ -14,11 +14,6 @@ from pathlib import Path
 import base64
 from botpress_chat import show_chatbot
 
-import streamlit as st
-from favicon_helper import get_favicon
-
-st.set_page_config(page_icon=get_favicon(), layout="wide")
-
 def get_base64_image(image_path):
     with open(image_path, "rb") as img_file:
         return base64.b64encode(img_file.read()).decode()
@@ -37,6 +32,7 @@ from ai_concept_mapper import render_concept_mapper
 from ai_intelligence import render_ai_intelligence
 from futureverse_ai import render_futureverse_ai
 from school_marks import render_school_marks, get_student_marks, summarize_student_marks
+from learning_dashboard import show_learning_dashboard
 try:
     from reportlab.lib.pagesizes import A4
     from reportlab.pdfgen import canvas
@@ -880,35 +876,21 @@ def navigate_to(target_page):
     st.session_state["main_navigation"] = target_page
 
 
-
-from pathlib import Path
-import streamlit as st
-
-BASE_DIR = Path(__file__).resolve().parent
-LOGO_PATH = BASE_DIR / "assets" / "ab_school_logo.png"
+# Fixed AB School Chikhli-inspired theme is applied globally above.
 
 with st.sidebar:
 
-    if LOGO_PATH.exists():
-        st.image(str(LOGO_PATH), width=210)
-
-    st.markdown("""
-        <div style="
-            padding: 0 0 15px 0;
-            text-align: center;
-            border-bottom: 1px solid #ddd;
-        ">
-            <div style="
-                font-size: 12px;
-                color: #8B91A5;
-                font-weight: 600;
-                letter-spacing: 1px;
-            ">
-                LEARNING STUDIO
-            </div>
+    st.markdown(f"""
+    <div style="padding:8px 0 15px;">
+        {sidebar_logo_html}
+        <div style="font-size:19px;font-weight:800;margin-top:8px;">
+            AB SCHOOL<br>LOOP AI
         </div>
+        <div style="font-size:12px;color:#a9c5ff;">
+              · Learning Studio
+        </div>
+    </div>
     """, unsafe_allow_html=True)
-
 
     st.markdown("---")
 
@@ -1588,103 +1570,11 @@ if page == T["overview"]:
     """, unsafe_allow_html=True)
 
 # =====================================================
-# PREMIUM LEARNING DASHBOARD - AB SCHOOL LOOP AI
-# School marks are read from the Editor-controlled school_exam_marks table.
-# No student-entered marks or manual score sliders are used here.
-
+# LEARNING DASHBOARD — CONNECTED MODULE
+# =====================================================
 if page == T["learning"]:
-    st.markdown("""
-    <style>
-    .ld-hero{background:radial-gradient(circle at 88% 8%,rgba(124,58,237,.12),transparent 34%),linear-gradient(115deg,#FFFFFF,#F0EEFF 58%,#F8F7FF);border:1px solid #E3DFFF;border-radius:22px;padding:28px 30px;margin:4px 0 22px;box-shadow:0 10px 28px rgba(52,45,110,.08)}
-    .ld-hero h1{color:#0F0F2D!important;font-size:clamp(26px,3vw,38px);font-weight:850;margin:8px 0}.ld-hero p{color:#77758F!important;margin:4px 0}
-    .ld-panel{background:linear-gradient(135deg,#0B0B22,#24205B 58%,#4F46E5);border:1px solid #7C3AED;border-radius:18px;padding:20px;margin:8px 0 16px;color:#F8F7FF;box-shadow:0 8px 24px rgba(35,29,91,.14)}
-    .ld-panel h3{color:#FFFFFF!important}.ld-panel p{color:#E9E5FF!important}
-    </style>""", unsafe_allow_html=True)
-    st.markdown("""
-    <div class="ld-hero"><div style="color:#087eaa;font-size:11px;letter-spacing:2.5px;font-weight:800">02 / LEARNING INTELLIGENCE</div>
-    <h1>🎓 Learning Dashboard</h1><p>Official school marks · Subject progress · Personalized next steps</p>
-    <p><b>Your progress is based on marks entered by an authorized Editor.</b></p></div>
-    """, unsafe_allow_html=True)
+    show_learning_dashboard()
 
-    if user.get("role") != "Student":
-        st.info("Student Learning Dashboard displays each student's own school marks. Use Teacher Dashboard or Editor Dashboard for class-wide information.")
-    else:
-        student_class = user.get("grade") or "Not applicable"
-        subject_map = {
-            "Class 9":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
-            "Class 10":["Mathematics","Science","Social Science","English","Gujarati","Hindi"],
-            "Class 11":["Physics","Chemistry","Mathematics","Biology","English","Gujarati"],
-            "Class 12":["Physics","Chemistry","Mathematics","Biology","English","Gujarati"],
-        }
-        summaries, raw_marks = summarize_student_marks(SUPABASE, user["id"])
-        by_subject = {item["subject"]: item for item in summaries}
-        if student_class in ("Class 11", "Class 12"):
-            st.markdown("### 🚀 Science Stream View")
-            stream_options = ["PCM", "PCB", "PCMB"]
-            if "learning_stream" not in st.session_state:
-                st.session_state.learning_stream = "PCM"
-            stream = st.segmented_control("Select your stream", stream_options, key="learning_stream_select", default=st.session_state.learning_stream)
-            if stream:
-                st.session_state.learning_stream = stream
-            stream_subjects = {
-                "PCM":["Physics","Chemistry","Mathematics","English"],
-                "PCB":["Physics","Chemistry","Biology","English"],
-                "PCMB":["Physics","Chemistry","Mathematics","Biology","English"],
-            }
-            visible_subjects = stream_subjects.get(st.session_state.learning_stream, stream_subjects["PCM"])
-        else:
-            visible_subjects = subject_map.get(student_class, [])
-
-        st.markdown(f"### 📚 {student_class} — Subject-wise School Performance")
-        if not summaries:
-            st.info("Your school marks will appear here after the Editor enters your test results. You cannot enter or change school marks from the Student account.")
-        else:
-            visible_summaries = [by_subject[x] for x in visible_subjects if x in by_subject]
-            if not visible_summaries:
-                visible_summaries = summaries
-            total_earned = sum(x["marks"] for x in visible_summaries)
-            total_possible = sum(x["total"] for x in visible_summaries)
-            overall = round(100 * total_earned / total_possible, 1) if total_possible else 0
-            strong = sum(1 for x in visible_summaries if x["percentage"] >= 75)
-            support = sum(1 for x in visible_summaries if x["percentage"] < 50)
-            m1,m2,m3,m4 = st.columns(4)
-            m1.metric("School Marks Average", f"{overall}%")
-            m2.metric("Subjects Recorded", len(visible_summaries))
-            m3.metric("Strong Subjects", strong)
-            m4.metric("Need More Practice", support)
-
-            chart_df = pd.DataFrame([{"Subject":x["subject"],"Average (%)":x["percentage"],"Exams":x["exams"]} for x in visible_summaries])
-            fig = px.bar(chart_df, x="Subject", y="Average (%)", range_y=[0,100], color="Average (%)", color_continuous_scale=["#F28AA7","#F3C66B","#31B98A"], title="Editor-entered School Exam Performance")
-            fig.update_layout(paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",font_color="#173b62",height=330,margin=dict(t=45,b=15,l=15,r=15))
-            fig.update_yaxes(gridcolor="#d6e5f3")
-            st.plotly_chart(fig, use_container_width=True)
-            st.dataframe(chart_df, use_container_width=True, hide_index=True)
-
-            weakest = min(visible_summaries, key=lambda x:x["percentage"])
-            strongest = max(visible_summaries, key=lambda x:x["percentage"])
-            st.markdown("### 🎯 Personalized Study Focus")
-            st.markdown(f"<div class='ld-panel'><h3>Priority subject: {html.escape(weakest['subject'])}</h3><p>Recorded school average: {weakest['percentage']}% · Review the chapter concepts, solve practice questions, and discuss difficult mistakes with your teacher.</p><p>Current strength: {html.escape(strongest['subject'])} ({strongest['percentage']}%). Keep revising it regularly.</p></div>", unsafe_allow_html=True)
-            plan_rows=[]
-            for item in sorted(visible_summaries,key=lambda x:x["percentage"]):
-                if item["percentage"] < 50: next_step="Rebuild foundations and practise a few basic questions each study session."
-                elif item["percentage"] < 75: next_step="Revise key concepts and solve mixed application questions."
-                else: next_step="Maintain spaced revision and attempt higher-level practice."
-                plan_rows.append({"Subject":item["subject"],"School average":f"{item['percentage']}%","Recommended next step":next_step})
-            st.dataframe(pd.DataFrame(plan_rows),use_container_width=True,hide_index=True)
-
-            st.markdown("### 🧾 School Examination History")
-            history_df = pd.DataFrame(raw_marks)
-            if not history_df.empty:
-                history_df = history_df.rename(columns={"exam_name":"Exam","subject":"Subject","marks":"Marks obtained","total_marks":"Total marks","updated_at":"Last updated"})
-                show_cols=[c for c in ["Exam","Subject","Marks obtained","Total marks","Last updated"] if c in history_df.columns]
-                st.dataframe(history_df[show_cols],use_container_width=True,hide_index=True)
-                st.download_button("⬇️ Download School Marks Report",history_df[show_cols].to_csv(index=False).encode("utf-8-sig"),file_name="school_marks_report.csv",mime="text/csv",key=f"school_marks_report_{user['id']}")
-            st.caption("These are school examination marks entered by an authorized Editor. AI Quiz scores remain in the separate Quiz and Analytics records.")
-
-        st.markdown("### 🔐 Marks permissions")
-        st.caption("Student accounts can view school marks only. Only an authorized Editor can add or update school examination marks. Quiz results are saved separately when a quiz is completed.")
-
-# END LEARNING DASHBOARD
 # =====================================================
 
 # =====================================================
