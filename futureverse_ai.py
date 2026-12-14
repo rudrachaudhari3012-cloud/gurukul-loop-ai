@@ -27,7 +27,7 @@ try:
 except Exception:  # Core UI remains usable without the optional SDK.
     Groq = None
 
-MODULE_NAME = "APEX AI"
+MODULE_NAME = "FUTUREVERSE AI"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 MAX_RECORDS = 100
 
@@ -292,7 +292,7 @@ def _generate_pathways(evidence: dict) -> dict:
         "optional_goals": _safe_text((evidence.get("profile") or {}).get("goals"), 400),
         "available_universes": [{"title": x["title"], "field": x["field"]} for x in UNIVERSES],
     }
-    system = """You are APEX AI, an age-appropriate education exploration guide. Return valid JSON only. Create 4-6 diverse pathways selected from or adjacent to the supplied multiverse catalogue. Never decide the student's future or claim certainty. Treat marks and quiz scores as limited learning evidence, not proof of talent or aptitude. Do not infer IQ, personality, health, wealth or protected traits. Separate recorded facts from hypotheses. If interests are absent, state they are unknown. Never invent salary, admission cutoffs, scholarships, job guarantees, current openings or citations. Keep guidance suitable for a school student. JSON keys: intro, evidence_summary, missing_information (array), skill_exploration (array), action_plan (object with next_7_days, next_30_days, next_90_days arrays), pathways (array). Each pathway: key, title, field, fit_level (Exploration/Promising/Insufficient data), why_consider, evidence_used (array), confidence_note, overview, school_subject_links (array), skills_to_build (array), roadmap (array of objects with stage, suggested_timing, actions array, outcome), project_ideas (array), higher_education_routes (array), entrance_exams_to_research (array), future_scope (array), uncertainties (array), first_30_days (array)."""
+    system = """You are FUTUREVERSE AI, an age-appropriate education exploration guide. Return valid JSON only. Create 4-6 diverse pathways selected from or adjacent to the supplied multiverse catalogue. Never decide the student's future or claim certainty. Treat marks and quiz scores as limited learning evidence, not proof of talent or aptitude. Do not infer IQ, personality, health, wealth or protected traits. Separate recorded facts from hypotheses. If interests are absent, state they are unknown. Never invent salary, admission cutoffs, scholarships, job guarantees, current openings or citations. Keep guidance suitable for a school student. JSON keys: intro, evidence_summary, missing_information (array), skill_exploration (array), action_plan (object with next_7_days, next_30_days, next_90_days arrays), pathways (array). Each pathway: key, title, field, fit_level (Exploration/Promising/Insufficient data), why_consider, evidence_used (array), confidence_note, overview, school_subject_links (array), skills_to_build (array), roadmap (array of objects with stage, suggested_timing, actions array, outcome), project_ideas (array), higher_education_routes (array), entrance_exams_to_research (array), future_scope (array), uncertainties (array), first_30_days (array)."""
     prompt = "Create a careful future exploration report from this anonymized evidence. Do not overstate what it proves.\n\n" + json.dumps(anonymized, ensure_ascii=False, default=str)[:24000]
     result = _groq_json(system, prompt, 7500)
     paths = result.get("pathways")
@@ -804,7 +804,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
     .fv-hero p{color:#c5e7f7!important;margin:.35rem 0 0}
     .fv-kicker{color:#55dafa;font-size:.72rem;font-weight:800;letter-spacing:2px}
     </style>
-    <div class="fv-hero"><div class="fv-kicker">PERSONAL FUTURE EXPLORATION ENGINE</div><h1>🌌 APEX AI</h1><p>Ask your question · Get focused, detailed AI guidance</p></div>
+    <div class="fv-hero"><div class="fv-kicker">PERSONAL FUTURE EXPLORATION ENGINE</div><h1>🌌 FUTUREVERSE AI</h1><p>Ask your question · Get focused, detailed AI guidance</p></div>
     """, unsafe_allow_html=True)
 
     try:
