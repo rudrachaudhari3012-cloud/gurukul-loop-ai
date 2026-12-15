@@ -72,6 +72,28 @@ SUPABASE = get_supabase_client()
 # =====================================================
 st.markdown("""
 <style>
+/* Hide Streamlit's built-in toolbar, menu and footer branding.
+   Keep the header/sidebar navigation toggle available. */
+div[data-testid="stToolbar"],
+div[data-testid="stToolbarActions"],
+#MainMenu,
+footer,
+div[data-testid="stStatusWidget"],
+div[data-testid="stDecoration"],
+.stAppDeployButton,
+.viewerBadge_container__1QSob {
+    display: none !important;
+    visibility: hidden !important;
+}
+
+/* Remove the empty toolbar space without hiding the sidebar control. */
+header[data-testid="stHeader"] {
+    background: transparent !important;
+}
+header[data-testid="stHeader"] div[data-testid="stToolbar"] {
+    display: none !important;
+}
+
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
 
 :root {
