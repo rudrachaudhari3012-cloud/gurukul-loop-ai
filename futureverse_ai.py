@@ -669,22 +669,43 @@ def _render_intelligence(st, evidence: dict, pathways: list[dict], history: list
         gen = (pathways[0].get("content") or {}).get("generation_summary") or {}
         if gen.get("evidence_summary"):
             st.markdown("### AI learning analysis")
-            # Visualise the student's recorded subject averages instead of
-            # showing the analysis text/code block in this section.
+            # Tree-connection chart: AI Learning Analysis -> subject branch -> recorded average.
             subject_chart_data = summary.get("subject_average_percent", {})
             if subject_chart_data:
-                chart_rows = [
-                    {"Subject": subject, "Average (%)": float(score)}
-                    for subject, score in subject_chart_data.items()
-                ]
-                st.bar_chart(
-                    chart_rows,
-                    x="Subject",
-                    y="Average (%)",
-                    use_container_width=True,
-                )
+                try:
+                    from graphviz import Digraph
+
+                    tree = Digraph("futureverse_learning_tree")
+                    tree.attr(
+                        rankdir="TB",
+                        bgcolor="transparent",
+                        pad="0.25",
+                        nodesep="0.35",
+                        ranksep="0.55",
+                        splines="ortho",
+                    )
+                    tree.attr("node", shape="box", style="rounded,filled", fontname="Arial",
+                              color="#48BFE3", fillcolor="#102B49", fontcolor="#F4FBFF",
+                              penwidth="1.5", margin="0.16,0.10")
+                    tree.attr("edge", color="#48BFE3", penwidth="1.5", arrowsize="0.7")
+
+                    tree.node("root", "AI LEARNING ANALYSIS", shape="box",
+                              fillcolor="#243B73", color="#7C8CFF", fontsize="16")
+                    tree.node("branch", "RECORDED SUBJECT PERFORMANCE",
+                              fillcolor="#123E5C", fontsize="11")
+                    tree.edge("root", "branch")
+
+                    for index, (subject, score) in enumerate(subject_chart_data.items()):
+                        node_id = f"subject_{index}"
+                        tree.node(node_id, f"{subject}\nAverage: {float(score):.1f}%",
+                                  fillcolor="#0B5260", color="#48E5FF", fontsize="11")
+                        tree.edge("branch", node_id)
+
+                    st.graphviz_chart(tree, use_container_width=True)
+                except Exception:
+                    st.warning("Tree chart could not be displayed. Check that graphviz is installed.")
             else:
-                st.info("A subject-performance chart will appear after quiz or school-mark records are available.")
+                st.info("The learning tree will appear after quiz or school-mark records are available.")
         if gen.get("missing_information"):
             st.markdown("**Information still missing**")
             for item in gen["missing_information"]:
