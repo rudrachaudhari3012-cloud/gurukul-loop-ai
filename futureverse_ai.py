@@ -208,29 +208,20 @@ def _load_student_evidence(client: Any, user: dict) -> dict[str, Any]:
     return evidence
 
 
-def _canonical_subject(name: Any) -> str:
-    """Normalize duplicate subject labels such as PHYSICS / Physics (second entry)."""
-    value = _safe_text(name or "Unspecified", 80)
-    value = re.sub(r"\s*\((?:secondary|second)\s+entry\)\s*$", "", value, flags=re.I)
-    value = re.sub(r"\s+", " ", value).strip()
-    return value.title() if value else "Unspecified"
-
-
 def _academic_summary(evidence: dict) -> dict[str, Any]:
     subject_scores: dict[str, list[float]] = {}
     topic_scores: dict[str, list[float]] = {}
     for row in evidence.get("quiz_results", []):
         total = _number(row.get("total"))
         if total > 0:
-            pct = max(0.0, min(100.0, 100 * _number(row.get("score")) / total))
-            subject_scores.setdefault(_canonical_subject(row.get("subject")), []).append(pct)
-            topic = _safe_text(row.get("topic") or "Unspecified", 100)
-            topic_scores.setdefault(topic, []).append(pct)
+            pct = 100 * _number(row.get("score")) / total
+            subject_scores.setdefault(row.get("subject") or "Unspecified", []).append(pct)
+            topic_scores.setdefault(row.get("topic") or "Unspecified", []).append(pct)
     for row in evidence.get("school_marks", []):
         total = _number(row.get("total"))
         if total > 0:
-            pct = max(0.0, min(100.0, 100 * _number(row.get("marks")) / total))
-            subject_scores.setdefault(_canonical_subject(row.get("subject")), []).append(pct)
+            pct = 100 * _number(row.get("marks")) / total
+            subject_scores.setdefault(row.get("subject") or "Unspecified", []).append(pct)
     averages = {k: round(sum(v) / len(v), 1) for k, v in subject_scores.items() if v}
     topic_averages = {k: round(sum(v) / len(v), 1) for k, v in topic_scores.items() if v}
     ranked = sorted(averages.items(), key=lambda x: x[1], reverse=True)
@@ -646,129 +637,47 @@ def _render_simulator(st, client: Any, student_id: int, evidence: dict, scenario
                     st.warning("This saved simulation has no readable scenario data.")
 
 
-def _generate_intelligence_analysis(evidence: dict) -> dict:
-    summary = _academic_summary(evidence)
-    profile = evidence.get("profile") or {}
-    context = {
-        "class": evidence.get("grade"),
-        "interests": profile.get("interests") or [],
-        "goals": _safe_text(profile.get("goals"), 400),
-        "academic_summary": summary,
-        "recent_quiz_results": evidence.get("quiz_results", [])[:25],
-        "school_marks": evidence.get("school_marks", [])[:25],
-        "learning_activity": evidence.get("learning_events", [])[:25],
-    }
-    system = """You are FUTUREVERSE AI's student learning-intelligence analyst.
-Return valid JSON only. Analyze only supplied records. Do not infer IQ, personality,
-fixed talent, health, protected traits or guaranteed career outcomes. Distinguish
-recorded facts from cautious suggestions. If records are sparse, say so.
-Use age-appropriate, encouraging language and practical study guidance.
-JSON keys: overview (string), observed_strengths (array of strings),
-priority_improvements (array of strings), learning_patterns (array of strings),
-interest_connection (string), recommended_focus (array of strings),
-next_actions (array of strings), data_limitations (array of strings)."""
-    prompt = "Create a useful student intelligence and learning profile from these records:\n" + json.dumps(context, ensure_ascii=False, default=str)[:18000]
-    return _groq_json(system, prompt, 3000)
-
-
 def _render_intelligence(st, evidence: dict, pathways: list[dict], history: list[dict]) -> None:
     summary = _academic_summary(evidence)
-    profile = evidence.get("profile") or {}
     st.markdown("## Student Intelligence Profile")
-    st.caption("A live learning snapshot built from this student's saved quiz results, school marks and learning activity. Scores are learning signals, not a measure of intelligence or fixed ability.")
-
     a, b, c, d = st.columns(4)
     a.metric("Class", evidence.get("grade") or "—")
     b.metric("Quiz records", summary["quiz_count"])
     c.metric("School marks", summary["school_mark_count"])
-    d.metric("Learning activities", summary["learning_event_count"])
-
-    interests = profile.get("interests") or []
-    if isinstance(interests, str):
-        interests = [interests]
-    if interests:
-        st.markdown("### Recorded interests")
-        st.write(" · ".join(str(x) for x in interests))
-    if profile.get("goals"):
-        st.markdown("**Learning goal:** " + _safe_text(profile.get("goals"), 400))
-
+    d.metric("Learning events", summary["learning_event_count"])
     if summary["subject_average_percent"]:
-        st.markdown("### Academic performance")
-        for subject, score in sorted(summary["subject_average_percent"].items(), key=lambda item: item[1], reverse=True):
-            left, right = st.columns([3, 1])
-            left.write(f"**{subject}**")
-            right.markdown(f"<div style='text-align:right;font-weight:700'>{score:.1f}%</div>", unsafe_allow_html=True)
-            st.progress(max(0.0, min(1.0, score / 100)))
-        high, low = st.columns(2)
-        with high:
-            st.markdown("#### Stronger recorded results")
+        st.markdown("### Recorded subject signals")
+        st.dataframe([{"Subject": k, "Recorded average": f"{v:.1f}%"} for k, v in summary["subject_average_percent"].items()], use_container_width=True, hide_index=True)
+        left, right = st.columns(2)
+        with left:
+            st.markdown("**Higher recorded averages**")
             for name, value in summary["stronger_recorded_subjects"]:
-                st.success(f"{name}: {value:.1f}%")
-        with low:
-            st.markdown("#### Subjects to practise")
+                st.write(f"• {name}: {value:.1f}%")
+        with right:
+            st.markdown("**Topics / subjects to practise**")
             for name, value in summary["subjects_to_practice"]:
-                st.info(f"{name}: {value:.1f}%")
+                st.write(f"• {name}: {value:.1f}%")
     else:
-        st.info("Academic performance will appear after quiz results or school marks are saved to your account.")
-
+        st.info("There are not enough quiz or school-mark records to calculate subject signals yet.")
     if summary["topic_average_percent"]:
-        st.markdown("### Quiz topic performance")
-        for topic, score in sorted(summary["topic_average_percent"].items(), key=lambda item: item[1], reverse=True):
-            st.write(f"**{topic} — {score:.1f}%**")
-            st.progress(max(0.0, min(1.0, score / 100)))
-
+        st.markdown("### Quiz topic signals")
+        st.dataframe([{"Topic": k, "Recorded average": f"{v:.1f}%"} for k, v in summary["topic_average_percent"].items()], use_container_width=True, hide_index=True)
     if evidence.get("learning_events"):
-        st.markdown("### Recent learning activity")
-        activity_rows = [{
-            "Activity": x.get("type") or "Learning activity",
-            "Subject": x.get("subject") or "—",
-            "Chapter": x.get("chapter") or "—",
-            "Details": x.get("detail") or "—",
-            "Date": (x.get("date") or "")[:10] or "—",
-        } for x in evidence["learning_events"][:12]]
-        st.dataframe(activity_rows, use_container_width=True, hide_index=True)
-    else:
-        st.caption("No learning-activity records were returned from the connected database.")
-
-    st.divider()
-    st.markdown("### AI Intelligence Analysis")
-    st.caption("Groq AI reviews the available student records and returns evidence-based observations and practical next steps.")
-    if Groq is None or not _secret("GROQ_API_KEY"):
-        st.warning("AI analysis needs the Groq SDK and GROQ_API_KEY in Streamlit Secrets. The academic dashboard above works without Groq.")
-    else:
-        if st.button("✨ Generate / Refresh Intelligence Analysis", type="primary", key="fv_generate_intelligence", use_container_width=True):
-            with st.spinner("FUTUREVERSE AI is analysing your saved learning records..."):
-                try:
-                    st.session_state["fv_intelligence_analysis"] = _generate_intelligence_analysis(evidence)
-                    st.session_state["fv_intelligence_error"] = ""
-                except Exception as exc:
-                    st.session_state["fv_intelligence_error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
-        error = st.session_state.get("fv_intelligence_error")
-        if error:
-            st.error("AI analysis could not be completed: " + error)
-        analysis = st.session_state.get("fv_intelligence_analysis")
-        if analysis:
-            if analysis.get("overview"):
-                st.info(analysis["overview"])
-            for heading, key in [
-                ("Observed strengths", "observed_strengths"),
-                ("Priority improvements", "priority_improvements"),
-                ("Learning patterns", "learning_patterns"),
-                ("Recommended focus", "recommended_focus"),
-                ("Practical next actions", "next_actions"),
-                ("Data limitations", "data_limitations"),
-            ]:
-                values = analysis.get(key) or []
-                if values:
-                    st.markdown(f"#### {heading}")
-                    for item in values:
-                        st.write("• " + str(item))
-            if analysis.get("interest_connection"):
-                st.markdown("#### Interest connection")
-                st.write(analysis["interest_connection"])
-        elif not error:
-            st.caption("Select the button to generate an AI analysis from the latest saved records.")
-
+        st.markdown("### Recent learning activities")
+        st.dataframe([{"Activity": x["type"], "Subject": x["subject"], "Chapter": x["chapter"], "Date": x["date"]} for x in evidence["learning_events"][:15]], use_container_width=True, hide_index=True)
+    if pathways:
+        gen = (pathways[0].get("content") or {}).get("generation_summary") or {}
+        if gen.get("evidence_summary"):
+            st.markdown("### AI learning analysis")
+            st.write(gen["evidence_summary"])
+        if gen.get("missing_information"):
+            st.markdown("**Information still missing**")
+            for item in gen["missing_information"]:
+                st.write("• " + str(item))
+        if gen.get("skill_exploration"):
+            st.markdown("**Skills to explore**")
+            for item in gen["skill_exploration"]:
+                st.write("• " + str(item))
     if evidence.get("data_notes"):
         with st.expander("Data availability notes"):
             for item in evidence["data_notes"]:
@@ -781,17 +690,34 @@ def _render_intelligence(st, evidence: dict, pathways: list[dict], history: list
 
 
 def _render_mentor(st, client: Any, student_id: int, evidence: dict, universe: dict | None, pathways: list[dict]) -> None:
-    st.markdown("## FUTUREVERSE AI — Ask Your Question")
-    st.caption("Ask any question about a subject, concept, skill, study route or future field. The AI answers the question you ask.")
+    """Minimal AI Mentor interface matching the supplied screenshot."""
     history: list[dict] = []
     try:
         history = _load_global_chat(client, student_id)
-    except Exception as exc:
-        st.caption(f"Chat history is unavailable ({type(exc).__name__}).")
-    for item in history[-8:]:
-        st.markdown(("**You:** " if item.get("role") == "user" else "**FUTUREVERSE AI:** ") + str(item.get("content", "")))
-    question = st.text_area("Your question", max_chars=1200, key="fv_mentor_question", placeholder="Write your question here. Example: How can I start learning Artificial Intelligence?")
-    if st.button("Ask Future Mentor", type="primary", key="fv_mentor_ask", disabled=not bool(question.strip())):
+    except Exception:
+        # The mentor can still be used when chat-history loading is unavailable.
+        pass
+
+    # Show only the latest student question above the input, as in the reference.
+    latest_user_question = next(
+        (item.get("content", "") for item in reversed(history) if item.get("role") == "user"),
+        ""
+    )
+    if latest_user_question:
+        st.markdown("**You:** " + str(latest_user_question))
+
+    question = st.text_area(
+        "Your question",
+        max_chars=1200,
+        key="fv_mentor_question",
+        placeholder="Write your question here. Example: How can I start learning Artificial Intelligence?",
+    )
+    if st.button(
+        "Ask Future Mentor",
+        type="primary",
+        key="fv_mentor_ask",
+        disabled=not bool(question.strip()),
+    ):
         with st.spinner("Preparing your guidance..."):
             try:
                 answer = _mentor_answer(question, evidence, universe, pathways, history)
@@ -800,8 +726,9 @@ def _render_mentor(st, client: Any, student_id: int, evidence: dict, universe: d
                 st.rerun()
             except Exception as exc:
                 st.error(f"Mentor could not answer: {type(exc).__name__}: {str(exc)[:250]}")
+
     if st.session_state.get("fv_mentor_last_answer"):
-        st.info(st.session_state["fv_mentor_last_answer"])
+        st.markdown(st.session_state["fv_mentor_last_answer"])
 
 
 
@@ -862,6 +789,21 @@ def _render_opportunity_explorer(st, universe: dict) -> None:
             st.info("No results were returned from the selected official domains.")
 
 
+def _render_timeline(st, pathways: list[dict], evidence: dict) -> None:
+    st.markdown("## Future Timeline")
+    st.caption("A flexible exploration plan. Adjust it with your teacher or family and your available study time.")
+    summary = (pathways[0].get("content") or {}).get("generation_summary", {}) if pathways else {}
+    plan = summary.get("action_plan") or {}
+    default_plan = {
+        "next_7_days": ["Choose one universe to explore.", "Read about two connected school subjects.", "Try one 20-minute beginner activity."],
+        "next_30_days": ["Complete one small project or concept activity.", "Record what you enjoyed and what was difficult.", "Ask a teacher one question about a possible study route."],
+        "next_90_days": ["Review your learning records and interests.", "Compare two education pathways using official information.", "Choose one skill to practise consistently."],
+    }
+    for label, key in (("Next 7 days", "next_7_days"), ("Next 30 days", "next_30_days"), ("Next 90 days", "next_90_days")):
+        with st.expander(label, expanded=(key == "next_7_days")):
+            for item in (plan.get(key) or default_plan[key]):
+                st.write("• " + str(item))
+    st.caption("Plans are suggestions, not deadlines or guarantees.")
 
 
 def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
@@ -880,7 +822,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
     .fv-hero p{color:#c5e7f7!important;margin:.35rem 0 0}
     .fv-kicker{color:#55dafa;font-size:.72rem;font-weight:800;letter-spacing:2px}
     </style>
-    <div class="fv-hero"><div class="fv-kicker">PERSONAL FUTURE EXPLORATION ENGINE</div><h1>🌌 FUTUREVERSE AI</h1><p>Ask your question · Get focused, detailed AI guidance</p></div>
+    <div class="fv-hero"><div class="fv-kicker">PERSONAL FUTURE EXPLORATION ENGINE</div><h1>🌌 APEX AI</h1><p>Ask your question · Get focused, detailed AI guidance</p></div>
     """, unsafe_allow_html=True)
 
     try:
@@ -967,7 +909,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
     mentor_universe_title = st.session_state.get("fv_universe_pick")
     mentor_universe = next((u for u in UNIVERSES if f"{u['title']} — {u['tagline']}" == mentor_universe_title), UNIVERSES[0])
 
-    tabs = st.tabs(["🌌 Multiverse Explorer", "🔀 Future Simulator", "🧠 Intelligence", "🌐 Opportunities", "🤖 AI Mentor"])
+    tabs = st.tabs(["🌌 Multiverse Explorer", "🔀 Future Simulator", "🧠 Intelligence", "🌐 Opportunities", "🤖 AI Mentor", "🗓️ Timeline"])
     with tabs[0]:
         _render_explorer(st, supabase_client, student_id, choices, pathways)
     with tabs[1]:
@@ -978,6 +920,8 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
         _render_opportunity_explorer(st, mentor_universe)
     with tabs[4]:
         _render_mentor(st, supabase_client, student_id, evidence, mentor_universe, pathways)
+    with tabs[5]:
+        _render_timeline(st, pathways, evidence)
 
     st.divider()
     st.caption("Privacy: FUTUREVERSE reads learning records for the signed-in student only. Names, usernames, passwords and email addresses are not sent to Groq. Career pathways are exploratory possibilities, not predictions or guarantees.")
