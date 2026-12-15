@@ -74,24 +74,36 @@ st.markdown("""
 <style>
 /* Hide Streamlit's built-in toolbar, menu and footer branding.
    Keep the header/sidebar navigation toggle available. */
-div[data-testid="stToolbar"],
-div[data-testid="stToolbarActions"],
+/* Hide Streamlit app chrome / toolbar controls where the app DOM allows it. */
+header [data-testid="stToolbar"],
+header [data-testid="stToolbarActions"],
+[data-testid="stToolbar"],
+[data-testid="stToolbarActions"],
+[data-testid="stStatusWidget"],
+[data-testid="stDecoration"],
+[data-testid="stAppDeployButton"],
+.stAppDeployButton,
 #MainMenu,
 footer,
-div[data-testid="stStatusWidget"],
-div[data-testid="stDecoration"],
-.stAppDeployButton,
-.viewerBadge_container__1QSob {
+#viewerBadge,
+.viewerBadge_container,
+.viewerBadge_container__1QSob,
+div[class*="viewerBadge"],
+div[class*="stAppDeployButton"] {
     display: none !important;
     visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
 }
 
 /* Remove the empty toolbar space without hiding the sidebar control. */
 header[data-testid="stHeader"] {
     background: transparent !important;
 }
-header[data-testid="stHeader"] div[data-testid="stToolbar"] {
+header[data-testid="stHeader"] [data-testid="stToolbar"],
+header[data-testid="stHeader"] [data-testid="stToolbarActions"] {
     display: none !important;
+    visibility: hidden !important;
 }
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
