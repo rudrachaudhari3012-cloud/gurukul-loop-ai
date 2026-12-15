@@ -351,7 +351,50 @@ def _render_groq_wellness_tab(st, activity, sleep, food, music, mind):
             "and the required student/parent/guardian consent process."
         )
         st.caption(
-            "No student information is sent to an external AI service while this setting is off."
+            "Privacy-first wellness learning: this preview does not send student information to an external AI service."
+        )
+
+        st.markdown(
+            """
+            <div style="border:1px solid rgba(72,229,255,.28);border-radius:18px;"
+                 "padding:20px;margin-top:12px;"
+                 "background:linear-gradient(135deg,rgba(8,126,255,.10),rgba(104,72,217,.10));">
+              <div style="font-size:11px;letter-spacing:2px;font-weight:700;"
+                   "color:#48BFEA;">NEXT-GENERATION WELLNESS FEATURE · PREVIEW</div>
+              <div style="font-size:23px;font-weight:800;margin:7px 0 5px;">
+                WELLNESS PATTERN INTELLIGENCE
+              </div>
+              <div style="font-size:14px;opacity:.82;margin-bottom:16px;">
+                Discover patterns. Build better habits.
+
+                A planned learning feature to help students understand their daily routines
+                through simple, supportive progress insights.
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;">
+                <div style="padding:13px;border-radius:12px;background:rgba(72,229,255,.08);">
+                  <div style="font-size:20px;">🏃</div><b>Activity Patterns</b>
+                  <div style="font-size:12px;opacity:.75;margin-top:4px;">Explore activity consistency over time.</div>
+                </div>
+                <div style="padding:13px;border-radius:12px;background:rgba(72,229,255,.08);">
+                  <div style="font-size:20px;">🌙</div><b>Sleep Consistency</b>
+                  <div style="font-size:12px;opacity:.75;margin-top:4px;">Notice changes in sleep routines.</div>
+                </div>
+                <div style="padding:13px;border-radius:12px;background:rgba(72,229,255,.08);">
+                  <div style="font-size:20px;">🔎</div><b>Habit Discovery</b>
+                  <div style="font-size:12px;opacity:.75;margin-top:4px;">Reflect on routines using self-reported logs.</div>
+                </div>
+                <div style="padding:13px;border-radius:12px;background:rgba(72,229,255,.08);">
+                  <div style="font-size:20px;">🌱</div><b>Growth Milestones</b>
+                  <div style="font-size:12px;opacity:.75;margin-top:4px;">Celebrate steady, personal progress.</div>
+                </div>
+              </div>
+              <div style="font-size:11px;opacity:.65;margin-top:14px;">
+                Feature preview only — these pattern-analysis tools are not active yet.
+                No diagnosis, health-risk prediction, or body/weight scoring.
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
         return
 
