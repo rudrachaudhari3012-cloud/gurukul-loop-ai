@@ -669,7 +669,22 @@ def _render_intelligence(st, evidence: dict, pathways: list[dict], history: list
         gen = (pathways[0].get("content") or {}).get("generation_summary") or {}
         if gen.get("evidence_summary"):
             st.markdown("### AI learning analysis")
-            st.write(gen["evidence_summary"])
+            # Visualise the student's recorded subject averages instead of
+            # showing the analysis text/code block in this section.
+            subject_chart_data = summary.get("subject_average_percent", {})
+            if subject_chart_data:
+                chart_rows = [
+                    {"Subject": subject, "Average (%)": float(score)}
+                    for subject, score in subject_chart_data.items()
+                ]
+                st.bar_chart(
+                    chart_rows,
+                    x="Subject",
+                    y="Average (%)",
+                    use_container_width=True,
+                )
+            else:
+                st.info("A subject-performance chart will appear after quiz or school-mark records are available.")
         if gen.get("missing_information"):
             st.markdown("**Information still missing**")
             for item in gen["missing_information"]:
