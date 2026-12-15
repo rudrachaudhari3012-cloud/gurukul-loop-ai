@@ -344,10 +344,14 @@ def _render_groq_wellness_tab(st, activity, sleep, food, music, mind):
     # after completing its required student/parent/guardian consent process.
     consent_gate = str(st.secrets.get("HEALTH_AI_CONSENT_ENABLED", "false")).lower() in ("1", "true", "yes")
     if not consent_gate:
-        st.warning(
-            "Groq AI is currently disabled. The school must first complete its privacy review "
-            "and required student/parent/guardian consent process, then set "
-            "HEALTH_AI_CONSENT_ENABLED = true in Streamlit Secrets."
+        st.info(
+            "Groq AI is turned off by the school's privacy setting. "
+            "The rule-based wellness insights above are available and continue to work. "
+            "Groq AI can only be enabled after the school completes its privacy review "
+            "and the required student/parent/guardian consent process."
+        )
+        st.caption(
+            "No student information is sent to an external AI service while this setting is off."
         )
         return
 
