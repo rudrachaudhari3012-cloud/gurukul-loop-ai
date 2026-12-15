@@ -706,10 +706,6 @@ def _render_intelligence(st, evidence: dict, pathways: list[dict], history: list
                     st.warning("Tree chart could not be displayed. Check that graphviz is installed.")
             else:
                 st.info("The learning tree will appear after quiz or school-mark records are available.")
-        if gen.get("missing_information"):
-            st.markdown("**Information still missing**")
-            for item in gen["missing_information"]:
-                st.write("• " + str(item))
         if gen.get("skill_exploration"):
             st.markdown("**Skills to explore**")
             for item in gen["skill_exploration"]:
