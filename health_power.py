@@ -599,7 +599,49 @@ def render_health_power(st, student_id=None, supabase_client=None):
     # AI Insights — transparent rules + optional Groq explanation
     with tabs[6]:
         _render_groq_wellness_tab(st, activity, sleep, food, music, mind)
-        st.caption("No medical diagnosis, health-risk prediction, IQ score, or weight advice is generated.")
+        st.markdown("""
+        <div style="
+            padding: 18px;
+            border-radius: 14px;
+            background: linear-gradient(135deg, #0B2043, #123B65);
+            border: 1px solid rgba(72, 229, 255, 0.35);
+            margin-top: 10px;
+        ">
+            <div style="
+                color: #48E5FF;
+                font-size: 12px;
+                font-weight: 700;
+                letter-spacing: 1.5px;
+                margin-bottom: 10px;
+            ">
+                GROWTH BEYOND NUMBERS
+            </div>
+            <div style="
+                color: white;
+                font-size: 21px;
+                font-weight: 700;
+                margin-bottom: 10px;
+            ">
+                Wellness is a journey, not a score.
+            </div>
+            <div style="
+                color: #D6E8F5;
+                font-size: 14px;
+                line-height: 1.7;
+            ">
+                Track your daily habits, discover activity patterns,
+                build healthy routines, and celebrate your personal growth.
+            </div>
+            <div style="
+                color: #48E5FF;
+                font-size: 12px;
+                margin-top: 14px;
+                font-weight: 600;
+            ">
+                Healthy Habits · Active Lifestyle · Better Balance · Continuous Growth
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
 
     # Growth Report - last tab
     with tabs[7]:
