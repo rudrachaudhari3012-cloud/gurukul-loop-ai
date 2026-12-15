@@ -710,10 +710,6 @@ def _render_intelligence(st, evidence: dict, pathways: list[dict], history: list
             st.markdown("**Skills to explore**")
             for item in gen["skill_exploration"]:
                 st.write("• " + str(item))
-    if evidence.get("data_notes"):
-        with st.expander("Data availability notes"):
-            for item in evidence["data_notes"]:
-                st.caption(item)
     if history:
         with st.expander("Previous AI pathway generations"):
             for item in history:
