@@ -789,23 +789,6 @@ def _render_opportunity_explorer(st, universe: dict) -> None:
             st.info("No results were returned from the selected official domains.")
 
 
-def _render_timeline(st, pathways: list[dict], evidence: dict) -> None:
-    st.markdown("## Future Timeline")
-    st.caption("A flexible exploration plan. Adjust it with your teacher or family and your available study time.")
-    summary = (pathways[0].get("content") or {}).get("generation_summary", {}) if pathways else {}
-    plan = summary.get("action_plan") or {}
-    default_plan = {
-        "next_7_days": ["Choose one universe to explore.", "Read about two connected school subjects.", "Try one 20-minute beginner activity."],
-        "next_30_days": ["Complete one small project or concept activity.", "Record what you enjoyed and what was difficult.", "Ask a teacher one question about a possible study route."],
-        "next_90_days": ["Review your learning records and interests.", "Compare two education pathways using official information.", "Choose one skill to practise consistently."],
-    }
-    for label, key in (("Next 7 days", "next_7_days"), ("Next 30 days", "next_30_days"), ("Next 90 days", "next_90_days")):
-        with st.expander(label, expanded=(key == "next_7_days")):
-            for item in (plan.get(key) or default_plan[key]):
-                st.write("• " + str(item))
-    st.caption("Plans are suggestions, not deadlines or guarantees.")
-
-
 def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
     """Streamlit entry point used by the existing app.py."""
     if not user or user.get("role") != "Student":
@@ -909,7 +892,7 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
     mentor_universe_title = st.session_state.get("fv_universe_pick")
     mentor_universe = next((u for u in UNIVERSES if f"{u['title']} — {u['tagline']}" == mentor_universe_title), UNIVERSES[0])
 
-    tabs = st.tabs(["🌌 Multiverse Explorer", "🔀 Future Simulator", "🧠 Intelligence", "🌐 Opportunities", "🤖 AI Mentor", "🗓️ Timeline"])
+    tabs = st.tabs(["🌌 Multiverse Explorer", "🔀 Future Simulator", "🧠 Intelligence", "🌐 Opportunities", "🤖 AI Mentor"])
     with tabs[0]:
         _render_explorer(st, supabase_client, student_id, choices, pathways)
     with tabs[1]:
@@ -920,8 +903,6 @@ def render_futureverse_ai(st, user: dict, supabase_client: Any) -> None:
         _render_opportunity_explorer(st, mentor_universe)
     with tabs[4]:
         _render_mentor(st, supabase_client, student_id, evidence, mentor_universe, pathways)
-    with tabs[5]:
-        _render_timeline(st, pathways, evidence)
 
     st.divider()
     st.caption("Privacy: FUTUREVERSE reads learning records for the signed-in student only. Names, usernames, passwords and email addresses are not sent to Groq. Career pathways are exploratory possibilities, not predictions or guarantees.")
