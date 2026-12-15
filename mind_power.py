@@ -357,20 +357,28 @@ def _colour_game(sb, user, lang):
             word, ink = state["current"]
             if "choices" not in state:
                 state["choices"] = random.sample(list(COLORS.keys()), len(COLORS))
-            # Keep the ink colour on an inner span with !important so the
-            # app-wide light/dark theme rules cannot override the Stroop colour.
+            # Render the Stroop stimulus in an isolated iframe. The main app's
+            # global theme CSS uses !important rules on every element and can
+            # otherwise override the ink colour even when inline styles are used.
             ink_color = COLORS[ink][0]
-            st.markdown(
-                f"""<div class="mp-stroop" style="color:{ink_color} !important;">
-                    <span style="color:{ink_color} !important;
-                                 -webkit-text-fill-color:{ink_color} !important;
-                                 font-size:3.6rem; font-weight:900;
-                                 letter-spacing:3px; opacity:1 !important;
-                                 display:inline-block; line-height:1.25;">
-                        {word}
-                    </span>
-                </div>""",
-                unsafe_allow_html=True,
+            st.components.v1.html(
+                f"""<!doctype html>
+                <html><head><meta charset="utf-8"><style>
+                  html, body {{ margin:0; padding:0; background:transparent; }}
+                  .stroop-word {{
+                    box-sizing:border-box; width:100%; min-height:112px;
+                    display:flex; align-items:center; justify-content:center;
+                    color:{ink_color};
+                    -webkit-text-fill-color:{ink_color};
+                    font-family:Arial,sans-serif; font-size:56px;
+                    line-height:1.2; font-weight:900; letter-spacing:3px;
+                    text-align:center; opacity:1;
+                  }}
+                </style></head><body>
+                  <div class="stroop-word">{word}</div>
+                </body></html>""",
+                height=118,
+                scrolling=False,
             )
             st.write(_t(lang, "colour"))
             cols = st.columns(3)
