@@ -5,21 +5,37 @@ AI CONCEPT MAPPER + CHAPTER NOTEBOOK
 
 Features:
 - Premium Hero Banner
-- English, Gujarati and Hindi
+- English / Gujarati / Hindi
 - Gemini AI Concept Map
 - Chapter Notebook
-- Concept Explanations
-- Graphviz Visualization
-- Markdown Download
+- Graphviz Concept Visualization
+- PDF Notebook Download
 - Fresh Gemini Client for every request
-- Compatible with existing app.py arguments
+- Compatible with app.py integration arguments
 """
 
 import os
 import re
 import json
+import io
 import streamlit as st
+
 from google import genai
+
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (
+    SimpleDocTemplate,
+    Paragraph,
+    Spacer,
+)
 
 
 # =========================================================
@@ -80,7 +96,7 @@ def _json_response(prompt, system):
 
         try:
 
-            # Create a fresh client for every request.
+            # Always create a fresh client.
             client = genai.Client(
                 api_key=api_key
             )
@@ -110,21 +126,20 @@ def _json_response(prompt, system):
                     "Gemini API એ ખાલી response આપ્યો."
                 )
 
-            result = json.loads(raw)
+            data = json.loads(raw)
 
-            if not isinstance(result, dict):
+            if not isinstance(data, dict):
                 raise ValueError(
-                    "Gemini API એ valid JSON object આપ્યો નથી."
+                    "Gemini એ valid JSON object આપ્યો નથી."
                 )
 
-            return result
+            return data
 
         except Exception as exc:
 
             last_error = exc
             error_text = str(exc).lower()
 
-            # Retry only if client is closed.
             if (
                 "client has been closed" in error_text
                 or "client is closed" in error_text
@@ -136,13 +151,14 @@ def _json_response(prompt, system):
         finally:
 
             if client is not None:
+
                 try:
                     client.close()
                 except Exception:
                     pass
 
     raise RuntimeError(
-        f"Gemini request failed after retry: {last_error}"
+        f"Gemini request failed: {last_error}"
     )
 
 
@@ -167,11 +183,7 @@ def make_concept_map(
     system = """
 You are an expert school curriculum teacher.
 
-Create accurate, detailed and student-friendly
-educational content.
-
-Return valid JSON only.
-
+Return accurate, student-friendly JSON only.
 Never invent official syllabus claims.
 Use original explanations.
 """
@@ -185,18 +197,17 @@ CHAPTER: {chapter}
 
 OUTPUT LANGUAGE: {selected_language}
 
-CHAPTER TOPICS:
+TOPICS:
 {json.dumps(topics, ensure_ascii=False)}
 
 STUDENT LEARNING PROFILE:
 {json.dumps(profile or {}, ensure_ascii=False)}
 
-Return JSON using this exact structure:
+Return JSON:
 
 {{
     "chapter_title": "string",
     "overview": "string",
-
     "nodes": [
         {{
             "id": "string",
@@ -209,7 +220,6 @@ Return JSON using this exact structure:
             "difficulty": "Foundation|Core|Advanced"
         }}
     ],
-
     "connections": [
         {{
             "from": "string",
@@ -219,20 +229,19 @@ Return JSON using this exact structure:
     ]
 }}
 
-IMPORTANT INSTRUCTIONS:
+INSTRUCTIONS:
 
-1. Include all supplied chapter topics.
-2. Organize concepts logically.
-3. Explain relationships between concepts.
-4. Create 8-24 nodes depending on chapter size.
+1. Include all supplied topics.
+2. Group concepts logically.
+3. Explain prerequisite relationships.
+4. Create 8-24 nodes according to chapter breadth.
 5. Preserve scientific terms and formulas accurately.
 6. Give useful examples.
-7. Explain prerequisites.
-8. Give practice suggestions.
-9. Do not infer IQ or diagnose students.
+7. Give practice suggestions.
+8. Do not infer IQ or diagnose students.
+9. Use curriculum-grounded content.
 10. All student-facing text must be in {selected_language}.
-11. Use curriculum-grounded content.
-12. Return valid JSON only.
+11. Return valid JSON only.
 """
 
     data = _json_response(
@@ -245,7 +254,7 @@ IMPORTANT INSTRUCTIONS:
         or not data["nodes"]
     ):
         raise ValueError(
-            "AI એ યોગ્ય Concept Map બનાવ્યો નથી. ફરી પ્રયાસ કરો."
+            "AI એ યોગ્ય concept map બનાવ્યો નથી. ફરી પ્રયાસ કરો."
         )
 
     return data
@@ -270,18 +279,14 @@ def make_notebook(
     )
 
     system = """
-You are an expert school teacher.
+You are a careful textbook-aligned school teacher.
 
-Create comprehensive, original and textbook-aligned
-educational notes.
-
-Do not copy textbook passages.
-
+Create original notes, not copied textbook passages.
 Return valid JSON only.
 """
 
     prompt = f"""
-Create a complete digital chapter notebook.
+Create a complete, original student-friendly digital notebook.
 
 CLASS: {student_class}
 SUBJECT: {subject}
@@ -295,12 +300,11 @@ TOPICS:
 STUDENT LEARNING PROFILE:
 {json.dumps(profile or {}, ensure_ascii=False)}
 
-Return JSON using this structure:
+Return JSON:
 
 {{
     "title": "string",
     "intro": "string",
-
     "sections": [
         {{
             "topic": "string",
@@ -313,13 +317,11 @@ Return JSON using this structure:
             "practice_questions": ["string"]
         }}
     ],
-
     "chapter_summary": "string",
-
     "revision_checklist": ["string"]
 }}
 
-IMPORTANT:
+INSTRUCTIONS:
 
 1. Cover every supplied topic in order.
 2. Explain concepts clearly and completely.
@@ -330,7 +332,7 @@ IMPORTANT:
 7. Include practice questions.
 8. Avoid unsupported facts.
 9. Use original explanations.
-10. Do not claim exact NCERT wording.
+10. Never claim exact NCERT wording.
 11. All student-facing text must be in {selected_language}.
 12. Return valid JSON only.
 """
@@ -352,71 +354,342 @@ IMPORTANT:
 
 
 # =========================================================
-# NOTEBOOK MARKDOWN EXPORT
+# PDF FONT REGISTRATION
 # =========================================================
 
-def _notebook_md(book):
+def _register_pdf_font(language):
 
-    lines = [
-        f"# {book.get('title', 'Chapter Notebook')}",
-        book.get("intro", ""),
-    ]
+    font_dir = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "assets",
+        "fonts",
+    )
 
-    for sec in book.get("sections", []):
+    font_files = {
+        "English": (
+            "NotoSans-Regular.ttf",
+            "NotoSans-Bold.ttf",
+        ),
+        "ગુજરાતી": (
+            "NotoSansGujarati-Regular.ttf",
+            "NotoSansGujarati-Bold.ttf",
+        ),
+        "हिन्दी": (
+            "NotoSansDevanagari-Regular.ttf",
+            "NotoSansDevanagari-Bold.ttf",
+        ),
+    }
 
-        lines.extend([
-            f"## {sec.get('topic', 'Topic')}",
-            sec.get("explanation", ""),
-        ])
+    regular_file, bold_file = font_files.get(
+        language,
+        font_files["English"],
+    )
 
-        fields = [
-            ("key_points", "Key Points"),
-            ("formula_or_terms", "Formula / Terms"),
-            ("quick_recall", "Quick Recall"),
-            ("practice_questions", "Practice Questions"),
-        ]
+    regular_path = os.path.join(
+        font_dir,
+        regular_file,
+    )
 
-        for field, label in fields:
+    bold_path = os.path.join(
+        font_dir,
+        bold_file,
+    )
 
-            values = sec.get(field, [])
+    if not os.path.exists(regular_path):
+        raise FileNotFoundError(
+            f"Missing PDF font: {regular_file}"
+        )
 
-            if values:
+    if not os.path.exists(bold_path):
+        raise FileNotFoundError(
+            f"Missing PDF font: {bold_file}"
+        )
 
-                lines.append(
-                    f"### {label}"
-                )
+    regular_name = "CMNotebookRegular"
+    bold_name = "CMNotebookBold"
 
-                for value in values:
-                    lines.append(
-                        f"- {value}"
-                    )
+    # Avoid duplicate registration on Streamlit reruns.
+    if regular_name not in pdfmetrics.getRegisteredFontNames():
+
+        pdfmetrics.registerFont(
+            TTFont(
+                regular_name,
+                regular_path,
+            )
+        )
+
+    if bold_name not in pdfmetrics.getRegisteredFontNames():
+
+        pdfmetrics.registerFont(
+            TTFont(
+                bold_name,
+                bold_path,
+            )
+        )
+
+    pdfmetrics.registerFontFamily(
+        regular_name,
+        normal=regular_name,
+        bold=bold_name,
+        italic=regular_name,
+        boldItalic=bold_name,
+    )
+
+    return regular_name, bold_name
+
+
+# =========================================================
+# NOTEBOOK PDF GENERATOR
+# =========================================================
+
+def _notebook_pdf(book, language="English"):
+
+    buffer = io.BytesIO()
+
+    regular_font, bold_font = _register_pdf_font(
+        language
+    )
+
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=18 * mm,
+        leftMargin=18 * mm,
+        topMargin=18 * mm,
+        bottomMargin=18 * mm,
+        title=book.get(
+            "title",
+            "Chapter Notebook",
+        ),
+        author="AB SCHOOL LOOP AI",
+    )
+
+    styles = getSampleStyleSheet()
+
+    title_style = ParagraphStyle(
+        "CMTitle",
+        parent=styles["Title"],
+        fontName=bold_font,
+        fontSize=21,
+        leading=28,
+        textColor=colors.HexColor("#172554"),
+        alignment=TA_CENTER,
+        spaceAfter=16,
+    )
+
+    heading_style = ParagraphStyle(
+        "CMHeading",
+        parent=styles["Heading2"],
+        fontName=bold_font,
+        fontSize=15,
+        leading=21,
+        textColor=colors.HexColor("#3730A3"),
+        spaceBefore=14,
+        spaceAfter=8,
+    )
+
+    subheading_style = ParagraphStyle(
+        "CMSubheading",
+        parent=styles["Heading3"],
+        fontName=bold_font,
+        fontSize=11,
+        leading=16,
+        textColor=colors.HexColor("#0F766E"),
+        spaceBefore=9,
+        spaceAfter=5,
+    )
+
+    body_style = ParagraphStyle(
+        "CMBody",
+        parent=styles["BodyText"],
+        fontName=regular_font,
+        fontSize=9.5,
+        leading=15,
+        textColor=colors.HexColor("#263247"),
+        spaceAfter=7,
+    )
+
+    story = []
+
+    def add_text(value, style=body_style):
+
+        safe_text = escape(
+            str(value or "")
+        )
+
+        safe_text = safe_text.replace(
+            "\n",
+            "<br/>",
+        )
+
+        story.append(
+            Paragraph(
+                safe_text,
+                style,
+            )
+        )
+
+        story.append(
+            Spacer(1, 4)
+        )
+
+    def add_list(items):
+
+        for item in items or []:
+            add_text(
+                "• " + str(item)
+            )
+
+    # Title
+    add_text(
+        book.get(
+            "title",
+            "Chapter Notebook",
+        ),
+        title_style,
+    )
+
+    # Introduction
+    add_text(
+        book.get("intro", "")
+    )
+
+    # All chapter sections
+    for index, sec in enumerate(
+        book.get("sections", []),
+        1,
+    ):
+
+        add_text(
+            f"{index}. {sec.get('topic', 'Topic')}",
+            heading_style,
+        )
+
+        add_text(
+            sec.get("explanation", "")
+        )
+
+        if sec.get("key_points"):
+
+            add_text(
+                "Key Points",
+                subheading_style,
+            )
+
+            add_list(
+                sec.get("key_points", [])
+            )
+
+        if sec.get("formula_or_terms"):
+
+            add_text(
+                "Formula / Important Terms",
+                subheading_style,
+            )
+
+            add_list(
+                sec.get("formula_or_terms", [])
+            )
 
         if sec.get("worked_example"):
-            lines.append(
-                f"**Worked Example:** {sec['worked_example']}"
+
+            add_text(
+                "Worked Example",
+                subheading_style,
+            )
+
+            add_text(
+                sec.get("worked_example", "")
             )
 
         if sec.get("common_mistake"):
-            lines.append(
-                f"**Common Mistake:** {sec['common_mistake']}"
+
+            add_text(
+                "Common Mistake",
+                subheading_style,
             )
 
-    lines.extend([
-        "## Chapter Summary",
-        book.get("chapter_summary", ""),
-        "## Revision Checklist",
-    ])
+            add_text(
+                sec.get("common_mistake", "")
+            )
 
-    for item in book.get("revision_checklist", []):
-        lines.append(
-            f"- [ ] {item}"
+        if sec.get("quick_recall"):
+
+            add_text(
+                "Quick Recall",
+                subheading_style,
+            )
+
+            add_list(
+                sec.get("quick_recall", [])
+            )
+
+        if sec.get("practice_questions"):
+
+            add_text(
+                "Practice Questions",
+                subheading_style,
+            )
+
+            add_list(
+                sec.get("practice_questions", [])
+            )
+
+    # Chapter summary
+    add_text(
+        "Chapter Summary",
+        heading_style,
+    )
+
+    add_text(
+        book.get("chapter_summary", "")
+    )
+
+    # Revision checklist
+    add_text(
+        "Revision Checklist",
+        heading_style,
+    )
+
+    add_list(
+        book.get("revision_checklist", [])
+    )
+
+    # Footer
+    def add_page_number(canvas, document):
+
+        canvas.saveState()
+
+        canvas.setFont(
+            regular_font,
+            8,
         )
 
-    return "\n\n".join(lines)
+        canvas.setFillColor(
+            colors.HexColor("#64748B")
+        )
+
+        canvas.drawCentredString(
+            A4[0] / 2,
+            10 * mm,
+            f"AB SCHOOL LOOP AI | Page {document.page}",
+        )
+
+        canvas.restoreState()
+
+    doc.build(
+        story,
+        onFirstPage=add_page_number,
+        onLaterPages=add_page_number,
+    )
+
+    buffer.seek(0)
+
+    return buffer.getvalue()
 
 
 # =========================================================
-# GRAPHVIZ TEXT ESCAPE
+# GRAPHVIZ ESCAPE
 # =========================================================
 
 def _graph_escape(value):
@@ -445,23 +718,8 @@ def render_concept_mapper(
     supabase_client=None,
 ):
 
-    """
-    Compatible with existing app.py call:
-
-    render_concept_mapper(
-        st,
-        user,
-        _concept_chapters,
-        _concept_topics,
-        _concept_profile,
-        default_language=...,
-        event_logger=...,
-        supabase_client=...
-    )
-    """
-
     # =====================================================
-    # PREMIUM HERO BANNER
+    # HERO BANNER
     # =====================================================
 
     st.html("""
@@ -481,7 +739,7 @@ def render_concept_mapper(
                 #34216D 100%
             );
 
-        border: 1px solid rgba(147, 197, 253, 0.22);
+        border: 1px solid rgba(147,197,253,0.22);
         border-radius: 22px;
         padding: 32px 30px;
         margin-bottom: 22px;
@@ -509,8 +767,8 @@ def render_concept_mapper(
 
     .cm-pill {
         display: inline-block;
-        background: rgba(96, 165, 250, 0.18);
-        border: 1px solid rgba(147, 197, 253, 0.35);
+        background: rgba(96,165,250,0.18);
+        border: 1px solid rgba(147,197,253,0.35);
         color: #C7E5FF !important;
         border-radius: 30px;
         padding: 7px 14px;
@@ -526,7 +784,7 @@ def render_concept_mapper(
         right: 35px;
         top: -65px;
         border-radius: 50%;
-        background: rgba(59, 130, 246, 0.22);
+        background: rgba(59,130,246,0.22);
         filter: blur(35px);
         pointer-events: none;
     }
@@ -572,7 +830,7 @@ def render_concept_mapper(
         return
 
     # =====================================================
-    # LANGUAGE SELECTION
+    # LANGUAGE
     # =====================================================
 
     if default_language not in LANG_OPTIONS:
@@ -588,37 +846,10 @@ def render_concept_mapper(
     )
 
     # =====================================================
-    # SUBJECT SELECTION
+    # SUBJECT
     # =====================================================
 
     subjects_by_class = {
-
-        "Class 6": [
-            "Mathematics",
-            "Science",
-            "Social Science",
-            "English",
-            "Gujarati",
-            "Hindi",
-        ],
-
-        "Class 7": [
-            "Mathematics",
-            "Science",
-            "Social Science",
-            "English",
-            "Gujarati",
-            "Hindi",
-        ],
-
-        "Class 8": [
-            "Mathematics",
-            "Science",
-            "Social Science",
-            "English",
-            "Gujarati",
-            "Hindi",
-        ],
 
         "Class 9": [
             "Mathematics",
@@ -657,7 +888,11 @@ def render_concept_mapper(
 
     subjects = subjects_by_class.get(
         grade,
-        ["Mathematics", "Science", "English"],
+        [
+            "Mathematics",
+            "Science",
+            "English",
+        ],
     )
 
     subject = st.selectbox(
@@ -731,7 +966,7 @@ def render_concept_mapper(
         return
 
     # =====================================================
-    # CHAPTER SELECTION
+    # CHAPTER
     # =====================================================
 
     chapter = st.selectbox(
@@ -821,13 +1056,26 @@ def render_concept_mapper(
             profile = {}
 
     # =====================================================
-    # RESULT KEY
+    # CURRENT RESULT KEY
     # =====================================================
 
     current_key = (
         f"{user.get('id')}|{grade}|"
         f"{subject}|{chapter}|{lang}"
     )
+
+    # =====================================================
+    # EVENT LOGGER
+    # =====================================================
+
+    def log_activity(activity):
+
+        if event_logger:
+
+            try:
+                event_logger(activity)
+            except Exception:
+                pass
 
     # =====================================================
     # GENERATE CONCEPT MAP
@@ -866,15 +1114,9 @@ def render_concept_mapper(
                     current_key
                 )
 
-                # Optional activity logging.
-                if event_logger:
-
-                    try:
-                        event_logger(
-                            "AI Concept Map Generated"
-                        )
-                    except Exception:
-                        pass
+                log_activity(
+                    "AI Concept Map Generated"
+                )
 
         except Exception as exc:
 
@@ -1055,15 +1297,9 @@ def render_concept_mapper(
                     "cm_notebook_key"
                 ] = current_key
 
-                # Optional activity logging.
-                if event_logger:
-
-                    try:
-                        event_logger(
-                            "AI Chapter Notebook Generated"
-                        )
-                    except Exception:
-                        pass
+                log_activity(
+                    "AI Chapter Notebook Generated"
+                )
 
         except Exception as exc:
 
@@ -1165,9 +1401,28 @@ def render_concept_mapper(
                 f"- [ ] {item}"
             )
 
-        st.download_button(
-            "⬇️ Download Notebook (Markdown)",
-            _notebook_md(book).encode("utf-8"),
-            file_name="chapter_notebook.md",
-            mime="text/markdown",
-        )
+        # =================================================
+        # PDF DOWNLOAD
+        # =================================================
+
+        try:
+
+            pdf_data = _notebook_pdf(
+                book,
+                lang,
+            )
+
+            st.download_button(
+                "📄 Download Chapter Notebook (PDF)",
+                data=pdf_data,
+                file_name="AB_School_Chapter_Notebook.pdf",
+                mime="application/pdf",
+                key="cm_download_pdf",
+                type="primary",
+            )
+
+        except Exception as exc:
+
+            st.error(
+                f"PDF generation error: {exc}"
+            )
