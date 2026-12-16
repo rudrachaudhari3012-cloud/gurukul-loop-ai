@@ -226,14 +226,32 @@ def show_learning_dashboard(user, supabase_client):
     st.markdown("""
     <style>
     .learning-hero {
-        background: radial-gradient(circle at 85% 20%, rgba(34,211,238,.20), transparent 35%),
-                    linear-gradient(120deg,#102A49,#F8F7FF,#102C46);
-        padding:32px 28px; border-radius:22px; border:1px solid #ECEAF8;
-        box-shadow:0 0 26px rgba(34,211,238,.12); margin-bottom:22px;
+        background:
+            radial-gradient(circle at 88% 18%, rgba(124,58,237,.13), transparent 34%),
+            radial-gradient(circle at 8% 92%, rgba(20,184,166,.10), transparent 32%),
+            linear-gradient(115deg, #F1EDFF 0%, #FFFFFF 52%, #F3EEFF 100%);
+        padding:32px 28px;
+        border-radius:22px;
+        border:1px solid #E7E0FA;
+        box-shadow:0 10px 30px rgba(79,70,229,.08);
+        margin-bottom:22px;
     }
-    .learning-hero h1 { color:#0F0F2D; font-size:36px; font-weight:850; margin:0 0 6px 0; }
-    .learning-hero p { color:#4F46E5; font-size:14px; }
-    .eyebrow { color:#4F46E5; font-size:11px; letter-spacing:2px; font-weight:800; }
+    .learning-hero h1 {
+        color:#17133B;
+        font-size:36px;
+        font-weight:850;
+        margin:0 0 6px 0;
+    }
+    .learning-hero p {
+        color:#625B82;
+        font-size:14px;
+    }
+    .eyebrow {
+        color:#6D28D9;
+        font-size:11px;
+        letter-spacing:2px;
+        font-weight:800;
+    }
     .section-title { color:#0F0F2D; font-size:23px; font-weight:800; margin:22px 0 14px; }
     </style>
     <div class="learning-hero">
