@@ -8,10 +8,12 @@ Features:
 - English / Gujarati / Hindi
 - Gemini AI Concept Map
 - Chapter Notebook
-- Graphviz Concept Visualization
+- Connected Concept Visualization
 - PDF Notebook Download
+- Safe JSON parsing for mathematical formulas
 - Fresh Gemini Client for every request
-- Compatible with app.py integration arguments
+- Existing chapter/topic/profile callbacks
+- Compatible with app.py integration
 """
 
 import os
@@ -25,7 +27,6 @@ from google import genai
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
@@ -66,12 +67,18 @@ LANG_OPTIONS = [
 def _get_gemini_api_key():
 
     try:
-        key = st.secrets.get("GEMINI_API_KEY", "")
+        key = st.secrets.get(
+            "GEMINI_API_KEY",
+            "",
+        )
     except Exception:
         key = ""
 
     if not key:
-        key = os.getenv("GEMINI_API_KEY", "")
+        key = os.getenv(
+            "GEMINI_API_KEY",
+            "",
+        )
 
     if not key:
         raise ValueError(
@@ -82,12 +89,66 @@ def _get_gemini_api_key():
 
 
 # =========================================================
+# SAFE JSON PARSER
+# =========================================================
+
+def _safe_json_loads(raw):
+
+    raw = (raw or "").strip()
+
+    # Remove Markdown code fences.
+    raw = re.sub(
+        r"^```(?:json)?\s*|\s*```$",
+        "",
+        raw,
+        flags=re.I,
+    ).strip()
+
+    # Extract JSON object.
+    start = raw.find("{")
+    end = raw.rfind("}")
+
+    if start == -1 or end == -1 or end <= start:
+
+        raise ValueError(
+            "Gemini response માં valid JSON object મળ્યો નથી."
+        )
+
+    raw = raw[start:end + 1]
+
+    # Fix invalid backslash escapes.
+    # Examples:
+    # \frac  -> \\frac
+    # \alpha -> \\alpha
+    #
+    # Valid JSON escapes are preserved:
+    # \n, \t, \", \\, \/, \b, \f, \r, \uXXXX
+
+    raw = re.sub(
+        r'\\(?!["\\/bfnrtu])',
+        r'\\\\',
+        raw,
+    )
+
+    try:
+
+        return json.loads(raw)
+
+    except json.JSONDecodeError as exc:
+
+        raise ValueError(
+            f"Gemini JSON parsing failed: {exc}"
+        ) from exc
+
+
+# =========================================================
 # GEMINI JSON RESPONSE
 # =========================================================
 
 def _json_response(prompt, system):
 
     api_key = _get_gemini_api_key()
+
     last_error = None
 
     for attempt in range(2):
@@ -96,7 +157,7 @@ def _json_response(prompt, system):
 
         try:
 
-            # Always create a fresh client.
+            # Fresh client for each request.
             client = genai.Client(
                 api_key=api_key
             )
@@ -112,23 +173,20 @@ def _json_response(prompt, system):
                 },
             )
 
-            raw = (response.text or "").strip()
-
-            raw = re.sub(
-                r"^```(?:json)?\s*|\s*```$",
-                "",
-                raw,
-                flags=re.I,
-            )
+            raw = (
+                response.text or ""
+            ).strip()
 
             if not raw:
+
                 raise ValueError(
                     "Gemini API એ ખાલી response આપ્યો."
                 )
 
-            data = json.loads(raw)
+            data = _safe_json_loads(raw)
 
             if not isinstance(data, dict):
+
                 raise ValueError(
                     "Gemini એ valid JSON object આપ્યો નથી."
                 )
@@ -138,6 +196,7 @@ def _json_response(prompt, system):
         except Exception as exc:
 
             last_error = exc
+
             error_text = str(exc).lower()
 
             if (
@@ -184,26 +243,29 @@ def make_concept_map(
 You are an expert school curriculum teacher.
 
 Return accurate, student-friendly JSON only.
+
 Never invent official syllabus claims.
 Use original explanations.
+Preserve mathematical and scientific accuracy.
 """
 
     prompt = f"""
-Create a complete chapter concept map.
+Create a chapter concept map for:
 
 CLASS: {student_class}
 SUBJECT: {subject}
 CHAPTER: {chapter}
 
-OUTPUT LANGUAGE: {selected_language}
+OUTPUT LANGUAGE:
+{selected_language}
 
-TOPICS:
+TOPICS SUPPLIED:
 {json.dumps(topics, ensure_ascii=False)}
 
 STUDENT LEARNING PROFILE:
 {json.dumps(profile or {}, ensure_ascii=False)}
 
-Return JSON:
+Return a JSON object with this structure:
 
 {{
     "chapter_title": "string",
@@ -241,7 +303,9 @@ INSTRUCTIONS:
 8. Do not infer IQ or diagnose students.
 9. Use curriculum-grounded content.
 10. All student-facing text must be in {selected_language}.
-11. Return valid JSON only.
+11. Escape all backslashes correctly in JSON strings.
+12. Never return invalid JSON escape sequences.
+13. Return valid JSON without Markdown code fences.
 """
 
     data = _json_response(
@@ -253,6 +317,7 @@ INSTRUCTIONS:
         not isinstance(data.get("nodes"), list)
         or not data["nodes"]
     ):
+
         raise ValueError(
             "AI એ યોગ્ય concept map બનાવ્યો નથી. ફરી પ્રયાસ કરો."
         )
@@ -282,7 +347,9 @@ def make_notebook(
 You are a careful textbook-aligned school teacher.
 
 Create original notes, not copied textbook passages.
+
 Return valid JSON only.
+Preserve mathematical formulas accurately.
 """
 
     prompt = f"""
@@ -292,7 +359,8 @@ CLASS: {student_class}
 SUBJECT: {subject}
 CHAPTER: {chapter}
 
-OUTPUT LANGUAGE: {selected_language}
+OUTPUT LANGUAGE:
+{selected_language}
 
 TOPICS:
 {json.dumps(topics, ensure_ascii=False)}
@@ -300,7 +368,7 @@ TOPICS:
 STUDENT LEARNING PROFILE:
 {json.dumps(profile or {}, ensure_ascii=False)}
 
-Return JSON:
+Return a JSON object with this structure:
 
 {{
     "title": "string",
@@ -334,7 +402,10 @@ INSTRUCTIONS:
 9. Use original explanations.
 10. Never claim exact NCERT wording.
 11. All student-facing text must be in {selected_language}.
-12. Return valid JSON only.
+12. Escape all backslashes correctly in JSON strings.
+13. Write mathematical formulas using JSON-safe notation.
+14. Never return invalid JSON escape sequences.
+15. Return valid JSON without Markdown code fences.
 """
 
     data = _json_response(
@@ -346,6 +417,7 @@ INSTRUCTIONS:
         not isinstance(data.get("sections"), list)
         or not data["sections"]
     ):
+
         raise ValueError(
             "Notebook યોગ્ય રીતે બની નથી. ફરી પ્રયાસ કરો."
         )
@@ -360,7 +432,9 @@ INSTRUCTIONS:
 def _register_pdf_font(language):
 
     font_dir = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)),
+        os.path.dirname(
+            os.path.abspath(__file__)
+        ),
         "assets",
         "fonts",
     )
@@ -370,10 +444,12 @@ def _register_pdf_font(language):
             "NotoSans-Regular.ttf",
             "NotoSans-Bold.ttf",
         ),
+
         "ગુજરાતી": (
             "NotoSansGujarati-Regular.ttf",
             "NotoSansGujarati-Bold.ttf",
         ),
+
         "हिन्दी": (
             "NotoSansDevanagari-Regular.ttf",
             "NotoSansDevanagari-Bold.ttf",
@@ -396,11 +472,13 @@ def _register_pdf_font(language):
     )
 
     if not os.path.exists(regular_path):
+
         raise FileNotFoundError(
             f"Missing PDF font: {regular_file}"
         )
 
     if not os.path.exists(bold_path):
+
         raise FileNotFoundError(
             f"Missing PDF font: {bold_file}"
         )
@@ -408,8 +486,9 @@ def _register_pdf_font(language):
     regular_name = "CMNotebookRegular"
     bold_name = "CMNotebookBold"
 
-    # Avoid duplicate registration on Streamlit reruns.
-    if regular_name not in pdfmetrics.getRegisteredFontNames():
+    registered = pdfmetrics.getRegisteredFontNames()
+
+    if regular_name not in registered:
 
         pdfmetrics.registerFont(
             TTFont(
@@ -418,7 +497,7 @@ def _register_pdf_font(language):
             )
         )
 
-    if bold_name not in pdfmetrics.getRegisteredFontNames():
+    if bold_name not in registered:
 
         pdfmetrics.registerFont(
             TTFont(
@@ -442,7 +521,10 @@ def _register_pdf_font(language):
 # NOTEBOOK PDF GENERATOR
 # =========================================================
 
-def _notebook_pdf(book, language="English"):
+def _notebook_pdf(
+    book,
+    language="English",
+):
 
     buffer = io.BytesIO()
 
@@ -473,7 +555,7 @@ def _notebook_pdf(book, language="English"):
         fontSize=21,
         leading=28,
         textColor=colors.HexColor("#172554"),
-        alignment=TA_CENTER,
+        alignment=1,
         spaceAfter=16,
     )
 
@@ -536,6 +618,7 @@ def _notebook_pdf(book, language="English"):
     def add_list(items):
 
         for item in items or []:
+
             add_text(
                 "• " + str(item)
             )
@@ -554,7 +637,7 @@ def _notebook_pdf(book, language="English"):
         book.get("intro", "")
     )
 
-    # All chapter sections
+    # Topic sections
     for index, sec in enumerate(
         book.get("sections", []),
         1,
@@ -719,7 +802,7 @@ def render_concept_mapper(
 ):
 
     # =====================================================
-    # HERO BANNER
+    # PREMIUM HERO BANNER
     # =====================================================
 
     st.html("""
@@ -837,6 +920,7 @@ def render_concept_mapper(
         default_language = "English"
 
     if "cm_lang" not in st.session_state:
+
         st.session_state["cm_lang"] = default_language
 
     lang = st.selectbox(
@@ -896,7 +980,7 @@ def render_concept_mapper(
     )
 
     subject = st.selectbox(
-        "📚 Choose Subject",
+        "Choose subject",
         subjects,
         key="cm_subject",
     )
@@ -908,7 +992,7 @@ def render_concept_mapper(
     # =====================================================
 
     if st.button(
-        "📖 Load Complete Chapter List",
+        "Load complete chapter list",
         type="primary",
         key="cm_load_chapters",
     ):
@@ -960,17 +1044,17 @@ def render_concept_mapper(
     if not chapters:
 
         st.info(
-            "પહેલા Chapter List Load કરો."
+            "પહેલા chapter list load કરો."
         )
 
         return
 
     # =====================================================
-    # CHAPTER
+    # CHAPTER SELECTION
     # =====================================================
 
     chapter = st.selectbox(
-        "📘 Choose Chapter",
+        "Choose chapter",
         chapters,
         key="cm_chapter",
     )
@@ -980,7 +1064,7 @@ def render_concept_mapper(
     # =====================================================
 
     if st.button(
-        "Load Chapter Topics",
+        "Load chapter topics",
         key="cm_load_topics",
     ):
 
@@ -1027,12 +1111,14 @@ def render_concept_mapper(
     if not topics:
 
         st.info(
-            "Chapter પસંદ કર્યા પછી Load Chapter Topics પર ક્લિક કરો."
+            "Chapter પસંદ કર્યા પછી topics load કરો."
         )
 
         return
 
-    st.markdown("### Chapter Topics")
+    st.markdown(
+        "**Chapter topics**"
+    )
 
     st.write(
         " · ".join(topics)
@@ -1053,10 +1139,11 @@ def render_concept_mapper(
             ) or {}
 
         except Exception:
+
             profile = {}
 
     # =====================================================
-    # CURRENT RESULT KEY
+    # RESULT KEY
     # =====================================================
 
     current_key = (
@@ -1065,7 +1152,7 @@ def render_concept_mapper(
     )
 
     # =====================================================
-    # EVENT LOGGER
+    # ACTIVITY LOGGER
     # =====================================================
 
     def log_activity(activity):
@@ -1088,7 +1175,7 @@ def render_concept_mapper(
     )
 
     if st.button(
-        "✨ Generate My Concept Map",
+        "✨ Generate my personalized concept map",
         type="primary",
         key="cm_generate",
     ):
@@ -1096,7 +1183,7 @@ def render_concept_mapper(
         try:
 
             with st.spinner(
-                "તમારા Concepts Map થઈ રહ્યા છે..."
+                "તમારા concepts map થઈ રહ્યા છે..."
             ):
 
                 result = make_concept_map(
@@ -1108,11 +1195,13 @@ def render_concept_mapper(
                     profile,
                 )
 
-                st.session_state["cm_map_result"] = result
+                st.session_state[
+                    "cm_map_result"
+                ] = result
 
-                st.session_state["cm_map_key"] = (
-                    current_key
-                )
+                st.session_state[
+                    "cm_map_key"
+                ] = current_key
 
                 log_activity(
                     "AI Concept Map Generated"
@@ -1139,7 +1228,10 @@ def render_concept_mapper(
     ):
 
         st.subheader(
-            data.get("chapter_title", chapter)
+            data.get(
+                "chapter_title",
+                chapter,
+            )
         )
 
         st.info(
@@ -1206,11 +1298,10 @@ def render_concept_mapper(
                 use_container_width=True,
             )
 
-        except Exception:
+        except Exception as exc:
 
             st.warning(
-                "Visual map display થઈ શક્યો નથી. "
-                "નીચે Concept Explanations ઉપલબ્ધ છે."
+                f"Concept visualization error: {exc}"
             )
 
         st.markdown(
@@ -1234,7 +1325,7 @@ def render_concept_mapper(
                 if node.get("formula"):
 
                     st.markdown(
-                        f"**Formula / Key Terms:** "
+                        f"**Formula / Key terms:** "
                         f"{node['formula']}"
                     )
 
@@ -1255,7 +1346,7 @@ def render_concept_mapper(
                 if node.get("practice"):
 
                     st.markdown(
-                        f"**Try This:** "
+                        f"**Try this:** "
                         f"{node['practice']}"
                     )
 
@@ -1270,14 +1361,14 @@ def render_concept_mapper(
     )
 
     if st.button(
-        "📝 Create Complete Chapter Notebook",
+        "Create complete chapter notebook",
         key="cm_make_notebook",
     ):
 
         try:
 
             with st.spinner(
-                "તમારી Chapter Notebook તૈયાર થઈ રહી છે..."
+                "તમારી chapter notebook તૈયાર થઈ રહી છે..."
             ):
 
                 book = make_notebook(
@@ -1322,7 +1413,10 @@ def render_concept_mapper(
     ):
 
         st.subheader(
-            book.get("title", chapter)
+            book.get(
+                "title",
+                chapter,
+            )
         )
 
         st.write(
@@ -1335,8 +1429,7 @@ def render_concept_mapper(
         ):
 
             with st.expander(
-                f"Page {i} · "
-                f"{sec.get('topic', 'Topic')}",
+                f"Page {i} · {sec.get('topic', 'Topic')}",
                 expanded=(i == 1),
             ):
 
@@ -1345,9 +1438,9 @@ def render_concept_mapper(
                 )
 
                 fields = [
-                    ("Key Points", "key_points"),
+                    ("Key points", "key_points"),
                     ("Formula / Terms", "formula_or_terms"),
-                    ("Quick Recall", "quick_recall"),
+                    ("Quick recall", "quick_recall"),
                     ("Practice", "practice_questions"),
                 ]
 
@@ -1370,7 +1463,7 @@ def render_concept_mapper(
                 if sec.get("worked_example"):
 
                     st.markdown(
-                        f"**Worked Example:** "
+                        f"**Worked example:** "
                         f"{sec['worked_example']}"
                     )
 
@@ -1381,7 +1474,7 @@ def render_concept_mapper(
                     )
 
         st.markdown(
-            "### Chapter Summary"
+            "### Chapter summary"
         )
 
         st.write(
@@ -1389,7 +1482,7 @@ def render_concept_mapper(
         )
 
         st.markdown(
-            "### Revision Checklist"
+            "### Revision checklist"
         )
 
         for item in book.get(
