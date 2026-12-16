@@ -7,7 +7,7 @@ from google import genai
 
 MODEL = "gemini-3.5-flash-lite"  # Current model specified by the Gemini API 404 response.
 
-LANG_NAMES = {"English":"English", "ગુજરાતી":"Gujarati", "हिन्दी":"Hindi", "Gujarati":"Gujarati", "Hindi":"Hindi"}
+LANG_NAMES = {"English":"English", "Gujarati":"Gujarati", "हिन्दी":"Hindi", "Hindi":"Hindi"}
 
 def _get_api_key():
     """Read the Gemini key without caching a client across Streamlit reruns."""
@@ -19,7 +19,7 @@ def _get_api_key():
         import os
         key = os.getenv("GEMINI_API_KEY", "")
     if not key:
-        raise ValueError("GEMINI_API_KEY Streamlit Secrets માં ઉમેરો.")
+        raise ValueError("Add GEMINI_API_KEY to Streamlit Secrets.")
     return str(key).strip()
 
 
@@ -77,7 +77,7 @@ def _json_response(prompt, system):
             )
             raw = (getattr(response, "text", None) or "").strip()
             if not raw:
-                raise ValueError("Gemini તરફથી ખાલી જવાબ મળ્યો. ફરી પ્રયાસ કરો.")
+                raise ValueError("Gemini returned an empty response. Please try again.")
             try:
                 return _extract_json_object(raw)
             except (json.JSONDecodeError, ValueError) as parse_error:
@@ -94,11 +94,11 @@ def _json_response(prompt, system):
                     time.sleep(1 + attempt)
                     continue
                 raise RuntimeError(
-                    "Gemini એ ત્રણ પ્રયાસ પછી પણ યોગ્ય JSON આપ્યો નથી. "
-                    "Notebook ફરીથી generate કરો; લાંબા chapter માટે topics નાના batchesમાં બનાવો."
+                    "Gemini did not return valid JSON after three attempts. "
+                    "Generate the notebook again; for long chapters, create topics in smaller batches."
                 ) from parse_error
         except Exception as exc:
-            if isinstance(exc, RuntimeError) and "યોગ્ય JSON" in str(exc):
+            if isinstance(exc, RuntimeError) and "valid JSON" in str(exc):
                 raise
             last_error = exc
             message = str(exc).lower()
@@ -112,8 +112,8 @@ def _json_response(prompt, system):
                 continue
             if transient:
                 raise RuntimeError(
-                    "Gemini server અત્યારે busy છે (temporary 503/429). "
-                    "થોડી મિનિટ પછી ફરી Notebook બનાવો."
+                    "The Gemini server is currently busy (temporary 503/429). "
+                    "Please generate the notebook again after a few minutes."
                 ) from exc
             raise
         finally:
@@ -121,7 +121,7 @@ def _json_response(prompt, system):
             # overlap/retry requests; closing a shared underlying transport can leave
             # the next request with "Cannot send a request, as the client has been closed".
             client = None
-    raise RuntimeError(f"Gemini request નિષ્ફળ ગઈ: {last_error}") from last_error
+    raise RuntimeError(f"Gemini request failed: {last_error}") from last_error
 
 
 def make_concept_map(student_class, subject, chapter, language, topics, profile=None):
@@ -133,7 +133,7 @@ Return JSON {{\"chapter_title\":str,\"overview\":str,\"nodes\":[{{\"id\":str,\"t
 Include all supplied topics, group logically, explain prerequisite relationships, 8-24 nodes according to chapter breadth. Preserve scientific terms and formulas accurately. Adapt explanation depth, examples and hints to profile; do not infer IQ or diagnosis. Use only curriculum-grounded content."""
     data = _json_response(prompt, system)
     if not isinstance(data.get("nodes"), list) or not data["nodes"]:
-        raise ValueError("AI એ યોગ્ય concept map બનાવ્યો નથી. ફરી પ્રયાસ કરો.")
+        raise ValueError("AI did not create a valid concept map. Please try again.")
     data.setdefault("connections", [])
     if not isinstance(data["connections"], list):
         data["connections"] = []
@@ -231,9 +231,9 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
     st.caption("Class → Subject → Chapter → Language → Personalized Concept Map + Notebook")
     grade = user.get("grade") or "Class 9"
     if grade == "Not applicable":
-        st.warning("Concept Mapper માટે વિદ્યાર્થીનું ધોરણ profile માં પસંદ હોવું જરૂરી છે.")
+        st.warning("The student grade must be selected in the profile to use the Concept Mapper.")
         return
-    lang = default_language if default_language in ("English", "ગુજરાતી", "हिन्दी") else "English"
+    lang = default_language if default_language in ("English", "Gujarati", "हिन्दी") else "English"
     st.caption(f"Learning language: {lang} · Set it from the website language selector.")
     board = st.selectbox("Curriculum / Board", ["GSEB / NCERT", "NCERT / CBSE"], key="cm_board")
     subjects_by_class = {
@@ -273,7 +273,7 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
     if st.session_state.get("cm_chapter_context") != f"{grade}|{board}|{subject}|{edition}":
         chapters = []
     if not chapters:
-        st.info("પહેલા chapter list load કરો.")
+        st.info("Please load the chapter list first.")
         return
     chapter = st.selectbox("Choose chapter", chapters, key="cm_chapter")
     if st.button("Load chapter topics", key="cm_load_topics"):
@@ -291,7 +291,7 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
     if st.session_state.get("cm_topic_context") != f"{grade}|{board}|{subject}|{chapter}|{edition}":
         topics = []
     if not topics:
-        st.info("Chapter પસંદ કર્યા પછી topics load કરો.")
+        st.info("Please select a chapter and then load its topics.")
         return
     st.markdown("**Chapter topics**")
     st.write(" · ".join(topics))
@@ -303,7 +303,7 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
         profile = {}
     if st.button("✨ Generate my personalized concept map", type="primary", key="cm_generate"):
         try:
-            with st.spinner("તમારા concepts map થઈ રહ્યા છે..."):
+            with st.spinner("Your concepts are being mapped..."):
                 st.session_state["cm_map_result"] = make_concept_map(grade, subject, chapter, lang, topics, profile)
                 st.session_state["cm_map_key"] = f"{user.get('id')}|{grade}|{board}|{subject}|{chapter}|{lang}"
                 map_saved = _save_concept_map_to_cloud(supabase_client, user.get("id"), st.session_state["cm_map_key"], st.session_state["cm_map_result"])
@@ -353,7 +353,7 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
                 if node.get("practice"): st.markdown(f"**Try this:** {node['practice']}")
     st.divider()
     st.markdown("### 📒 AI Generated Study Notebook")
-    st.caption("AI તૈયાર કરેલી topic-wise notes — વાંચવા માટે, student handwritten-style study layoutમાં.")
+    st.caption("AI-generated topic-wise notes for reading, presented in a student-friendly handwritten-style study layout.")
     if st.session_state.get("cm_notebook_loaded_key") != key:
         saved_book = _load_notebook_from_cloud(supabase_client, user.get("id"), key)
         if saved_book:
@@ -362,7 +362,7 @@ def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, defau
         st.session_state["cm_notebook_loaded_key"] = key
     if st.button("✨ Generate complete study notebook", key="cm_make_notebook"):
         try:
-            with st.spinner("તમારી chapter notebook તૈયાર થઈ રહી છે..."):
+            with st.spinner("Your chapter notebook is being prepared..."):
                 st.session_state["cm_notebook_result"] = make_notebook(grade, subject, chapter, lang, topics, profile)
                 st.session_state["cm_notebook_key"] = key
                 cloud_saved = _save_notebook_to_cloud(supabase_client, user.get("id"), key, st.session_state["cm_notebook_result"])
