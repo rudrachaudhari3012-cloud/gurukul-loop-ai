@@ -1,38 +1,51 @@
 
-"""AI Concept Mapper + Chapter Notebook
+"""
+AI CONCEPT MAPPER + CHAPTER NOTEBOOK
 AB SCHOOL LOOP AI
-Supports English, Gujarati and Hindi.
+
+Features:
+- English, Gujarati and Hindi
+- Gemini AI Concept Map
+- Chapter Notebook
+- Graphviz Concept Visualization
+- Markdown Notebook Download
+- Compatible with existing app.py arguments
+- Fresh Gemini client for every request
 """
 
-import json
-import re
 import os
+import re
+import json
 import streamlit as st
 from google import genai
 
+
+# =========================================================
+# CONFIGURATION
+# =========================================================
 
 MODEL = "gemini-3.5-flash-lite"
 
 LANG_NAMES = {
     "English": "English",
     "ગુજરાતી": "Gujarati",
-    "ગુજરાતી (Gujarati)": "Gujarati",
-    "ગુજરાતી": "Gujarati",
-    "ગુજરાતી": "Gujarati",
-    "ગુજરાતી": "Gujarati",
     "हिन्दी": "Hindi",
     "Gujarati": "Gujarati",
     "Hindi": "Hindi",
 }
 
-LANG_OPTIONS = ["English", "ગુજરાતી", "हिन्दी"]
+LANG_OPTIONS = [
+    "English",
+    "ગુજરાતી",
+    "हिन्दी",
+]
 
 
-# ---------------------------------------------------------
-# GEMINI CLIENT
-# ---------------------------------------------------------
+# =========================================================
+# GEMINI API KEY
+# =========================================================
 
-def _client():
+def _get_gemini_api_key():
 
     try:
         key = st.secrets.get("GEMINI_API_KEY", "")
@@ -47,37 +60,98 @@ def _client():
             "GEMINI_API_KEY Streamlit Secrets માં ઉમેરો."
         )
 
-    return genai.Client(api_key=key)
+    return key
 
+
+# =========================================================
+# GEMINI JSON RESPONSE
+# =========================================================
 
 def _json_response(prompt, system):
 
-    response = _client().models.generate_content(
-        model=MODEL,
-        contents=prompt,
-        config={
-            "system_instruction": system,
-            "temperature": 0.25,
-            "response_mime_type": "application/json",
-            "max_output_tokens": 8192,
-        },
+    api_key = _get_gemini_api_key()
+
+    last_error = None
+
+    for attempt in range(2):
+
+        client = None
+
+        try:
+
+            # Create a fresh client for every request.
+            # Do not reuse a cached or previously closed client.
+
+            client = genai.Client(
+                api_key=api_key
+            )
+
+            response = client.models.generate_content(
+                model=MODEL,
+                contents=prompt,
+                config={
+                    "system_instruction": system,
+                    "temperature": 0.25,
+                    "response_mime_type": "application/json",
+                    "max_output_tokens": 8192,
+                },
+            )
+
+            raw = (response.text or "").strip()
+
+            raw = re.sub(
+                r"^```(?:json)?\s*|\s*```$",
+                "",
+                raw,
+                flags=re.I,
+            )
+
+            if not raw:
+                raise ValueError(
+                    "Gemini API એ ખાલી response આપ્યો."
+                )
+
+            result = json.loads(raw)
+
+            if not isinstance(result, dict):
+                raise ValueError(
+                    "Gemini API એ valid JSON object આપ્યો નથી."
+                )
+
+            return result
+
+        except Exception as exc:
+
+            last_error = exc
+
+            error_text = str(exc).lower()
+
+            # Retry only for a closed-client error.
+            if (
+                "client has been closed" in error_text
+                or "client is closed" in error_text
+            ):
+                continue
+
+            raise
+
+        finally:
+
+            # Close only the client created for this request.
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+
+    raise RuntimeError(
+        f"Gemini request failed after retry: {last_error}"
     )
 
-    raw = (response.text or "").strip()
 
-    raw = re.sub(
-        r"^```(?:json)?\s*|\s*```$",
-        "",
-        raw,
-        flags=re.I,
-    )
-
-    return json.loads(raw)
-
-
-# ---------------------------------------------------------
-# AI CONCEPT MAP GENERATOR
-# ---------------------------------------------------------
+# =========================================================
+# CONCEPT MAP GENERATOR
+# =========================================================
 
 def make_concept_map(
     student_class,
@@ -88,68 +162,91 @@ def make_concept_map(
     profile=None,
 ):
 
+    selected_language = LANG_NAMES.get(
+        language,
+        language,
+    )
+
     system = """
-    You are an expert school curriculum teacher.
-    Return accurate, student-friendly JSON only.
-    Never invent official syllabus claims.
-    """
+You are an expert school curriculum teacher.
 
-    prompt = f"""
-Create a chapter concept map for:
+Create accurate, detailed and student-friendly educational
+content.
 
-Class: {student_class}
-Subject: {subject}
-Chapter: {chapter}
+Return valid JSON only.
 
-Language: {LANG_NAMES.get(language, language)}
-
-Topics supplied:
-{json.dumps(topics, ensure_ascii=False)}
-
-Student learning profile:
-{json.dumps(profile or {}, ensure_ascii=False)}
-
-Return JSON in this structure:
-
-{{
-  "chapter_title": "string",
-  "overview": "string",
-  "nodes": [
-    {{
-      "id": "string",
-      "title": "string",
-      "explanation": "string",
-      "example": "string",
-      "formula": "string",
-      "prerequisite": "string",
-      "practice": "string",
-      "difficulty": "Foundation|Core|Advanced"
-    }}
-  ],
-  "connections": [
-    {{
-      "from": "string",
-      "to": "string",
-      "label": "string"
-    }}
-  ]
-}}
-
-Instructions:
-- Include all supplied topics.
-- Group concepts logically.
-- Explain prerequisite relationships.
-- Create 8-24 nodes according to chapter breadth.
-- Preserve scientific terms and formulas accurately.
-- Adapt explanation depth and examples to the learning profile.
-- Do not infer IQ or diagnosis.
-- Use curriculum-grounded content only.
-- All student-facing text must be in the selected language.
+Never invent official syllabus claims.
+Use original explanations.
 """
 
-    data = _json_response(prompt, system)
+    prompt = f"""
+Create a complete chapter concept map.
 
-    if not isinstance(data.get("nodes"), list) or not data["nodes"]:
+CLASS: {student_class}
+SUBJECT: {subject}
+CHAPTER: {chapter}
+
+OUTPUT LANGUAGE: {selected_language}
+
+CHAPTER TOPICS:
+{json.dumps(topics, ensure_ascii=False)}
+
+STUDENT LEARNING PROFILE:
+{json.dumps(profile or {}, ensure_ascii=False)}
+
+Return JSON using this exact structure:
+
+{{
+    "chapter_title": "string",
+    "overview": "string",
+
+    "nodes": [
+        {{
+            "id": "string",
+            "title": "string",
+            "explanation": "string",
+            "example": "string",
+            "formula": "string",
+            "prerequisite": "string",
+            "practice": "string",
+            "difficulty": "Foundation|Core|Advanced"
+        }}
+    ],
+
+    "connections": [
+        {{
+            "from": "string",
+            "to": "string",
+            "label": "string"
+        }}
+    ]
+}}
+
+IMPORTANT INSTRUCTIONS:
+
+1. Include all supplied chapter topics.
+2. Organize concepts logically.
+3. Explain relationships between concepts.
+4. Create 8-24 nodes depending on chapter size.
+5. Preserve scientific terms and formulas accurately.
+6. Give useful examples.
+7. Explain prerequisites.
+8. Give practice suggestions.
+9. Do not infer IQ or diagnose students.
+10. All student-facing text must be in {selected_language}.
+11. Use curriculum-grounded content.
+12. Return valid JSON only.
+"""
+
+    data = _json_response(
+        prompt,
+        system,
+    )
+
+    if (
+        not isinstance(data.get("nodes"), list)
+        or not data["nodes"]
+    ):
         raise ValueError(
             "AI એ યોગ્ય Concept Map બનાવ્યો નથી. ફરી પ્રયાસ કરો."
         )
@@ -157,9 +254,9 @@ Instructions:
     return data
 
 
-# ---------------------------------------------------------
-# AI NOTEBOOK GENERATOR
-# ---------------------------------------------------------
+# =========================================================
+# CHAPTER NOTEBOOK GENERATOR
+# =========================================================
 
 def make_notebook(
     student_class,
@@ -170,61 +267,86 @@ def make_notebook(
     profile=None,
 ):
 
+    selected_language = LANG_NAMES.get(
+        language,
+        language,
+    )
+
     system = """
-    You are a careful textbook-aligned school teacher.
-    Create original notes, not copied textbook passages.
-    Return valid JSON only.
-    """
+You are an expert school teacher.
 
-    prompt = f"""
-Create a complete, original student-friendly digital notebook.
+Create comprehensive, original and textbook-aligned
+educational notes.
 
-Class: {student_class}
-Subject: {subject}
-Chapter: {chapter}
+Do not copy textbook passages.
 
-Language: {LANG_NAMES.get(language, language)}
-
-Topics:
-{json.dumps(topics, ensure_ascii=False)}
-
-Learning profile:
-{json.dumps(profile or {}, ensure_ascii=False)}
-
-Return JSON:
-
-{{
-  "title": "string",
-  "intro": "string",
-  "sections": [
-    {{
-      "topic": "string",
-      "explanation": "string",
-      "key_points": ["string"],
-      "formula_or_terms": ["string"],
-      "worked_example": "string",
-      "common_mistake": "string",
-      "quick_recall": ["string"],
-      "practice_questions": ["string"]
-    }}
-  ],
-  "chapter_summary": "string",
-  "revision_checklist": ["string"]
-}}
-
-Instructions:
-- Cover every supplied topic in order.
-- Make notes comprehensive but clear.
-- Use original explanations.
-- Include equations only when relevant.
-- Avoid unsupported facts.
-- Never claim exact NCERT wording.
-- All student-facing text must be in the selected language.
+Return valid JSON only.
 """
 
-    data = _json_response(prompt, system)
+    prompt = f"""
+Create a complete digital chapter notebook.
 
-    if not isinstance(data.get("sections"), list) or not data["sections"]:
+CLASS: {student_class}
+SUBJECT: {subject}
+CHAPTER: {chapter}
+
+OUTPUT LANGUAGE: {selected_language}
+
+TOPICS:
+{json.dumps(topics, ensure_ascii=False)}
+
+STUDENT LEARNING PROFILE:
+{json.dumps(profile or {}, ensure_ascii=False)}
+
+Return JSON using this structure:
+
+{{
+    "title": "string",
+    "intro": "string",
+
+    "sections": [
+        {{
+            "topic": "string",
+            "explanation": "string",
+            "key_points": ["string"],
+            "formula_or_terms": ["string"],
+            "worked_example": "string",
+            "common_mistake": "string",
+            "quick_recall": ["string"],
+            "practice_questions": ["string"]
+        }}
+    ],
+
+    "chapter_summary": "string",
+
+    "revision_checklist": ["string"]
+}}
+
+IMPORTANT:
+
+1. Cover every supplied topic in order.
+2. Explain concepts clearly and completely.
+3. Include relevant formulas.
+4. Include worked examples where useful.
+5. Include common mistakes.
+6. Include quick revision points.
+7. Include practice questions.
+8. Avoid unsupported facts.
+9. Use original explanations.
+10. Do not claim exact NCERT wording.
+11. All student-facing text must be in {selected_language}.
+12. Return valid JSON only.
+"""
+
+    data = _json_response(
+        prompt,
+        system,
+    )
+
+    if (
+        not isinstance(data.get("sections"), list)
+        or not data["sections"]
+    ):
         raise ValueError(
             "Notebook યોગ્ય રીતે બની નથી. ફરી પ્રયાસ કરો."
         )
@@ -232,9 +354,9 @@ Instructions:
     return data
 
 
-# ---------------------------------------------------------
+# =========================================================
 # NOTEBOOK MARKDOWN EXPORT
-# ---------------------------------------------------------
+# =========================================================
 
 def _notebook_md(book):
 
@@ -245,48 +367,75 @@ def _notebook_md(book):
 
     for sec in book.get("sections", []):
 
-        lines += [
+        lines.extend([
             f"## {sec.get('topic', 'Topic')}",
             sec.get("explanation", ""),
-        ]
+        ])
 
         fields = [
-            ("key_points", "Key points"),
+            ("key_points", "Key Points"),
             ("formula_or_terms", "Formula / Terms"),
-            ("quick_recall", "Quick recall"),
-            ("practice_questions", "Practice"),
+            ("quick_recall", "Quick Recall"),
+            ("practice_questions", "Practice Questions"),
         ]
 
         for field, label in fields:
 
-            lines.append(f"### {label}")
+            values = sec.get(field, [])
 
-            for item in sec.get(field, []):
-                lines.append(f"- {item}")
+            if values:
 
-        lines.append(
-            f"**Worked example:** {sec.get('worked_example', '')}"
-        )
+                lines.append(
+                    f"### {label}"
+                )
 
-        lines.append(
-            f"**Common mistake:** {sec.get('common_mistake', '')}"
-        )
+                for value in values:
+                    lines.append(
+                        f"- {value}"
+                    )
 
-    lines += [
-        "## Summary",
+        if sec.get("worked_example"):
+            lines.append(
+                f"**Worked Example:** {sec['worked_example']}"
+            )
+
+        if sec.get("common_mistake"):
+            lines.append(
+                f"**Common Mistake:** {sec['common_mistake']}"
+            )
+
+    lines.extend([
+        "## Chapter Summary",
         book.get("chapter_summary", ""),
         "## Revision Checklist",
-    ]
+    ])
 
     for item in book.get("revision_checklist", []):
-        lines.append(f"- [ ] {item}")
+        lines.append(
+            f"- [ ] {item}"
+        )
 
     return "\n\n".join(lines)
 
 
-# ---------------------------------------------------------
-# MAIN CONCEPT MAPPER
-# ---------------------------------------------------------
+# =========================================================
+# GRAPHVIZ SAFE TEXT
+# =========================================================
+
+def _graph_escape(value):
+
+    value = str(value or "")
+
+    value = value.replace("\\", "\\\\")
+    value = value.replace('"', '\\"')
+    value = value.replace("\n", " ")
+
+    return value
+
+
+# =========================================================
+# MAIN RENDER FUNCTION
+# =========================================================
 
 def render_concept_mapper(
     st,
@@ -299,7 +448,7 @@ def render_concept_mapper(
     supabase_client=None,
 ):
     """
-    Compatible with the app.py function call:
+    Compatible with existing app.py call:
 
     render_concept_mapper(
         st,
@@ -312,8 +461,13 @@ def render_concept_mapper(
         supabase_client=...
     )
 
-    event_logger and supabase_client are optional.
+    Optional event_logger and supabase_client arguments
+    are accepted for app.py compatibility.
     """
+
+    # -----------------------------------------------------
+    # PREMIUM HERO BANNER
+    # -----------------------------------------------------
 
     st.markdown(
         """
@@ -383,10 +537,13 @@ def render_concept_mapper(
 
         <div class="cm-hero">
             <div class="cm-hero-glow"></div>
+
             <div class="cm-pill">
                 SMART LEARNING · AI POWERED
             </div>
-            <h1>✦ AI Concept Mapper</h1>
+
+            <h1>AI Concept Mapper</h1>
+
             <p>
                 Understand concepts, discover connections
                 and build your personalized chapter notebook.
@@ -433,7 +590,7 @@ def render_concept_mapper(
     )
 
     # -----------------------------------------------------
-    # SUBJECTS
+    # SUBJECT SELECTION
     # -----------------------------------------------------
 
     subjects_by_class = {
@@ -525,7 +682,9 @@ def render_concept_mapper(
 
         try:
 
-            with st.spinner("Curriculum chapters loading..."):
+            with st.spinner(
+                "Curriculum chapters loading..."
+            ):
 
                 chapters = chapter_fn(
                     grade,
@@ -533,26 +692,48 @@ def render_concept_mapper(
                     edition=edition,
                 )
 
-                st.session_state["cm_chapters"] = chapters or []
+                st.session_state["cm_chapters"] = (
+                    chapters or []
+                )
 
-                st.session_state.pop("cm_topics", None)
-                st.session_state.pop("cm_map_result", None)
-                st.session_state.pop("cm_notebook_result", None)
+                st.session_state.pop(
+                    "cm_topics",
+                    None,
+                )
+
+                st.session_state.pop(
+                    "cm_map_result",
+                    None,
+                )
+
+                st.session_state.pop(
+                    "cm_notebook_result",
+                    None,
+                )
 
         except Exception as exc:
 
-            st.error(f"Chapter loading error: {exc}")
+            st.error(
+                f"Chapter loading error: {exc}"
+            )
+
             return
 
-    chapters = st.session_state.get("cm_chapters", [])
+    chapters = st.session_state.get(
+        "cm_chapters",
+        [],
+    )
 
     if not chapters:
 
-        st.info("પહેલા Chapter List Load કરો.")
+        st.info(
+            "પહેલા Chapter List Load કરો."
+        )
+
         return
 
     # -----------------------------------------------------
-    # SELECT CHAPTER
+    # CHAPTER SELECTION
     # -----------------------------------------------------
 
     chapter = st.selectbox(
@@ -572,7 +753,9 @@ def render_concept_mapper(
 
         try:
 
-            with st.spinner("Chapter topics loading..."):
+            with st.spinner(
+                "Chapter topics loading..."
+            ):
 
                 topics = topic_fn(
                     grade,
@@ -581,17 +764,32 @@ def render_concept_mapper(
                     edition=edition,
                 )
 
-                st.session_state["cm_topics"] = topics or []
+                st.session_state["cm_topics"] = (
+                    topics or []
+                )
 
-                st.session_state.pop("cm_map_result", None)
-                st.session_state.pop("cm_notebook_result", None)
+                st.session_state.pop(
+                    "cm_map_result",
+                    None,
+                )
+
+                st.session_state.pop(
+                    "cm_notebook_result",
+                    None,
+                )
 
         except Exception as exc:
 
-            st.error(f"Topic loading error: {exc}")
+            st.error(
+                f"Topic loading error: {exc}"
+            )
+
             return
 
-    topics = st.session_state.get("cm_topics", [])
+    topics = st.session_state.get(
+        "cm_topics",
+        [],
+    )
 
     if not topics:
 
@@ -603,7 +801,9 @@ def render_concept_mapper(
 
     st.markdown("### Chapter Topics")
 
-    st.write(" · ".join(topics))
+    st.write(
+        " · ".join(topics)
+    )
 
     # -----------------------------------------------------
     # STUDENT PROFILE
@@ -614,10 +814,22 @@ def render_concept_mapper(
     if profile_fn:
 
         try:
-            profile = profile_fn(user.get("id")) or {}
+
+            profile = profile_fn(
+                user.get("id")
+            ) or {}
 
         except Exception:
             profile = {}
+
+    # -----------------------------------------------------
+    # CURRENT RESULT KEY
+    # -----------------------------------------------------
+
+    current_key = (
+        f"{user.get('id')}|{grade}|"
+        f"{subject}|{chapter}|{lang}"
+    )
 
     # -----------------------------------------------------
     # GENERATE CONCEPT MAP
@@ -625,7 +837,9 @@ def render_concept_mapper(
 
     st.divider()
 
-    st.markdown("### 🧠 Personalized Concept Map")
+    st.markdown(
+        "### 🧠 Personalized Concept Map"
+    )
 
     if st.button(
         "✨ Generate My Concept Map",
@@ -651,28 +865,27 @@ def render_concept_mapper(
                 st.session_state["cm_map_result"] = result
 
                 st.session_state["cm_map_key"] = (
-                    f"{user.get('id')}|{grade}|"
-                    f"{subject}|{chapter}|{lang}"
+                    current_key
                 )
 
         except Exception as exc:
 
-            st.error(f"Concept Map Error: {exc}")
+            st.error(
+                f"Concept Map Error: {exc}"
+            )
 
     # -----------------------------------------------------
     # DISPLAY CONCEPT MAP
     # -----------------------------------------------------
 
-    data = st.session_state.get("cm_map_result")
-
-    current_key = (
-        f"{user.get('id')}|{grade}|"
-        f"{subject}|{chapter}|{lang}"
+    data = st.session_state.get(
+        "cm_map_result"
     )
 
     if (
         data
-        and st.session_state.get("cm_map_key") == current_key
+        and st.session_state.get("cm_map_key")
+        == current_key
     ):
 
         st.subheader(
@@ -700,13 +913,16 @@ def render_concept_mapper(
 
         for node in data.get("nodes", []):
 
-            nid = str(
-                node.get("id", node.get("title", "node"))
-            ).replace('"', "'")
+            nid = _graph_escape(
+                node.get(
+                    "id",
+                    node.get("title", "node"),
+                )
+            )
 
-            title = str(
+            title = _graph_escape(
                 node.get("title", nid)
-            ).replace('"', "'")
+            )
 
             graph.append(
                 f'"{nid}" [label="{title}"];'
@@ -714,30 +930,42 @@ def render_concept_mapper(
 
         for edge in data.get("connections", []):
 
-            a = str(
+            source = _graph_escape(
                 edge.get("from", "")
-            ).replace('"', "'")
+            )
 
-            b = str(
+            target = _graph_escape(
                 edge.get("to", "")
-            ).replace('"', "'")
+            )
 
-            label = str(
+            label = _graph_escape(
                 edge.get("label", "")
-            ).replace('"', "'")
+            )
 
             graph.append(
-                f'"{a}" -> "{b}" [label="{label}"];'
+                f'"{source}" -> "{target}" '
+                f'[label="{label}"];'
             )
 
         graph.append("}")
 
-        st.graphviz_chart(
-            "\n".join(graph),
-            use_container_width=True,
-        )
+        try:
 
-        st.markdown("### Concept Explanations")
+            st.graphviz_chart(
+                "\n".join(graph),
+                use_container_width=True,
+            )
+
+        except Exception:
+
+            st.warning(
+                "Visual map display થઈ શક્યો નથી. "
+                "નીચે Concept Explanations ઉપલબ્ધ છે."
+            )
+
+        st.markdown(
+            "### Concept Explanations"
+        )
 
         for i, node in enumerate(
             data.get("nodes", []),
@@ -787,7 +1015,9 @@ def render_concept_mapper(
 
     st.divider()
 
-    st.markdown("### 📒 Chapter Notebook")
+    st.markdown(
+        "### 📒 Chapter Notebook"
+    )
 
     if st.button(
         "📝 Create Complete Chapter Notebook",
@@ -809,18 +1039,32 @@ def render_concept_mapper(
                     profile,
                 )
 
-                st.session_state["cm_notebook_result"] = book
-                st.session_state["cm_notebook_key"] = current_key
+                st.session_state[
+                    "cm_notebook_result"
+                ] = book
+
+                st.session_state[
+                    "cm_notebook_key"
+                ] = current_key
 
         except Exception as exc:
 
-            st.error(f"Notebook Error: {exc}")
+            st.error(
+                f"Notebook Error: {exc}"
+            )
 
-    book = st.session_state.get("cm_notebook_result")
+    # -----------------------------------------------------
+    # DISPLAY NOTEBOOK
+    # -----------------------------------------------------
+
+    book = st.session_state.get(
+        "cm_notebook_result"
+    )
 
     if (
         book
-        and st.session_state.get("cm_notebook_key") == current_key
+        and st.session_state.get("cm_notebook_key")
+        == current_key
     ):
 
         st.subheader(
@@ -837,7 +1081,8 @@ def render_concept_mapper(
         ):
 
             with st.expander(
-                f"Page {i} · {sec.get('topic', 'Topic')}",
+                f"Page {i} · "
+                f"{sec.get('topic', 'Topic')}",
                 expanded=(i == 1),
             ):
 
@@ -858,10 +1103,15 @@ def render_concept_mapper(
 
                     if values:
 
-                        st.markdown(f"**{label}**")
+                        st.markdown(
+                            f"**{label}**"
+                        )
 
                         for value in values:
-                            st.markdown(f"- {value}")
+
+                            st.markdown(
+                                f"- {value}"
+                            )
 
                 if sec.get("worked_example"):
 
@@ -876,17 +1126,26 @@ def render_concept_mapper(
                         sec["common_mistake"]
                     )
 
-        st.markdown("### Chapter Summary")
+        st.markdown(
+            "### Chapter Summary"
+        )
 
         st.write(
             book.get("chapter_summary", "")
         )
 
-        st.markdown("### Revision Checklist")
+        st.markdown(
+            "### Revision Checklist"
+        )
 
-        for item in book.get("revision_checklist", []):
+        for item in book.get(
+            "revision_checklist",
+            [],
+        ):
 
-            st.markdown(f"- [ ] {item}")
+            st.markdown(
+                f"- [ ] {item}"
+            )
 
         st.download_button(
             "⬇️ Download Notebook (Markdown)",
