@@ -343,7 +343,7 @@ def _render_student(st, user, supabase_client, api_key):
     visits = _get_page_activity(supabase_client, user["id"])
     summary = _student_summary(user, quizzes, mind, health, visits)
 
-    st.markdown("<div class='aac-hero'><div class='aac-kicker'>PERSONAL LEARNING INTELLIGENCE</div><h1>AI Advanced Coach</h1><p>Your learning activity, progress and next-step study guidance</p></div>", unsafe_allow_html=True)
+    st.markdown("<div class='aac-hero'><div class='aac-kicker'>PERSONAL LEARNING INTELLIGENCE</div><h1>✦ AI Advanced Coach</h1><p>Your learning activity, progress and next-step study guidance</p></div>", unsafe_allow_html=True)
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Quiz Attempts", summary["quiz_attempts_total"])
     c2.metric("Average Score", f"{summary['average_quiz_percent']}%" if summary["average_quiz_percent"] is not None else "—")
