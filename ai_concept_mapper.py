@@ -1,484 +1,1108 @@
-"""AI Concept Mapper + Notebook for AB SCHOOL LOOP AI.
-Uses the existing Gemini API secret and existing NCERT chapter/topic helpers.
-"""
-import json, re, time
+
+"""AI Concept Mapper + Notebook for AB SCHOOL LOOP AI."""
+
+import json
+import re
 import streamlit as st
 from google import genai
 
-MODEL = "gemini-3.5-flash-lite"  # Current model specified by the Gemini API 404 response.
 
-LANG_NAMES = {"English":"English", "Gujarati":"Gujarati", "हिन्दी":"Hindi", "Hindi":"Hindi"}
+MODEL = "gemini-3.5-flash-lite"
 
-def _get_api_key():
-    """Read the Gemini key without caching a client across Streamlit reruns."""
+LANG_NAMES = {
+    "English": "English",
+    "ગુજરાતી": "Gujarati",
+    "हिन्दी": "Hindi",
+    "Gujarati": "Gujarati",
+    "Hindi": "Hindi"
+}
+
+
+# ============================================================
+# GEMINI API
+# ============================================================
+
+def _client():
     try:
         key = st.secrets.get("GEMINI_API_KEY", "")
     except Exception:
         key = ""
+
     if not key:
         import os
         key = os.getenv("GEMINI_API_KEY", "")
+
     if not key:
-        raise ValueError("Add GEMINI_API_KEY to Streamlit Secrets.")
-    return str(key).strip()
+        raise ValueError("GEMINI_API_KEY is missing in Streamlit Secrets.")
 
-
-def _extract_json_object(raw):
-    """Parse a JSON object from Gemini output, tolerating common formatting slips."""
-    raw = (raw or "").strip().lstrip("\ufeff")
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I).strip()
-    first = raw.find("{")
-    if first < 0:
-        raise ValueError("Gemini response did not contain a JSON object.")
-    # Decode the first complete object; this safely ignores any trailing commentary.
-    decoder = json.JSONDecoder()
-    try:
-        data, _ = decoder.raw_decode(raw[first:])
-        if isinstance(data, dict):
-            return data
-    except json.JSONDecodeError:
-        pass
-    # Common model slip: trailing commas before } or ].
-    candidate = raw[first:]
-    candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
-    data = json.loads(candidate)
-    if not isinstance(data, dict):
-        raise ValueError("Gemini did not return a JSON object.")
-    return data
+    return genai.Client(api_key=key)
 
 
 def _json_response(prompt, system):
-    """Call Gemini with retries for temporary errors and malformed JSON output."""
-    key = _get_api_key()
-    try:
-        model = str(st.secrets.get("GEMINI_MODEL", MODEL)).strip()
-    except Exception:
-        model = MODEL
-    model = model or MODEL
-    if model == "gemini-2.5-flash":
-        model = MODEL
 
-    last_error = None
-    max_attempts = 3
-    current_prompt = prompt
-    for attempt in range(max_attempts):
-        client = None
-        try:
-            client = genai.Client(api_key=key)
-            response = client.models.generate_content(
-                model=model,
-                contents=current_prompt,
-                config={
-                    "system_instruction": system,
-                    "temperature": 0.15,
-                    "response_mime_type": "application/json",
-                    "max_output_tokens": 16384,
-                },
-            )
-            raw = (getattr(response, "text", None) or "").strip()
-            if not raw:
-                raise ValueError("Gemini returned an empty response. Please try again.")
-            try:
-                return _extract_json_object(raw)
-            except (json.JSONDecodeError, ValueError) as parse_error:
-                last_error = parse_error
-                if attempt < max_attempts - 1:
-                    current_prompt = (
-                        prompt
-                        + "\n\nIMPORTANT RETRY: Your previous response was invalid JSON. "
-                          "Return exactly one complete valid JSON object. Escape all newlines "
-                          "inside strings, do not use markdown fences, do not add commentary, "
-                          "and do not leave trailing commas. Keep the response concise enough "
-                          "to finish the JSON object."
-                    )
-                    time.sleep(1 + attempt)
-                    continue
-                raise RuntimeError(
-                    "Gemini did not return valid JSON after three attempts. "
-                    "Generate the notebook again; for long chapters, create topics in smaller batches."
-                ) from parse_error
-        except Exception as exc:
-            if isinstance(exc, RuntimeError) and "valid JSON" in str(exc):
-                raise
-            last_error = exc
-            message = str(exc).lower()
-            transient = any(token in message for token in (
-                "503", "unavailable", "high demand", "429", "resource_exhausted",
-                "500", "internal server error", "temporarily", "client has been closed",
-                "client is closed",
-            ))
-            if transient and attempt < max_attempts - 1:
-                time.sleep(2 ** (attempt + 1))
-                continue
-            if transient:
-                raise RuntimeError(
-                    "The Gemini server is currently busy (temporary 503/429). "
-                    "Please generate the notebook again after a few minutes."
-                ) from exc
-            raise
-        finally:
-            # Do not explicitly close the SDK transport here. Streamlit reruns can
-            # overlap/retry requests; closing a shared underlying transport can leave
-            # the next request with "Cannot send a request, as the client has been closed".
-            client = None
-    raise RuntimeError(f"Gemini request failed: {last_error}") from last_error
+    response = _client().models.generate_content(
+        model=MODEL,
+        contents=prompt,
+        config={
+            "system_instruction": system,
+            "temperature": 0.25,
+            "response_mime_type": "application/json",
+            "max_output_tokens": 8192
+        }
+    )
+
+    raw = re.sub(
+        r"^```(?:json)?\s*|\s*```$",
+        "",
+        (response.text or "").strip(),
+        flags=re.I
+    )
+
+    return json.loads(raw)
 
 
-def make_concept_map(student_class, subject, chapter, language, topics, profile=None):
-    system = "You are an expert school curriculum teacher. Return accurate, student-friendly JSON only. Never invent official syllabus claims."
-    prompt = f"""Create a chapter concept map for {student_class}, {subject}, {chapter}.
-Language: {LANG_NAMES.get(language, language)}. Topics supplied: {json.dumps(topics, ensure_ascii=False)}.
-Student learning profile (use cautiously, do not label intelligence): {json.dumps(profile or {}, ensure_ascii=False)}.
-Return JSON {{\"chapter_title\":str,\"overview\":str,\"nodes\":[{{\"id\":str,\"title\":str,\"explanation\":str,\"example\":str,\"formula\":str,\"prerequisite\":str,\"practice\":str,\"difficulty\":\"Foundation|Core|Advanced\"}}],\"connections\":[{{\"from\":str,\"to\":str,\"label\":str}}]}}.
-Include all supplied topics, group logically, explain prerequisite relationships, 8-24 nodes according to chapter breadth. Preserve scientific terms and formulas accurately. Adapt explanation depth, examples and hints to profile; do not infer IQ or diagnosis. Use only curriculum-grounded content."""
+# ============================================================
+# AI CONCEPT MAP GENERATOR
+# ============================================================
+
+def make_concept_map(
+    student_class,
+    subject,
+    chapter,
+    language,
+    topics,
+    profile=None
+):
+
+    selected_language = LANG_NAMES.get(language, language)
+
+    system = (
+        "You are an expert school curriculum teacher. "
+        "Return accurate, student-friendly JSON only. "
+        "Never invent official syllabus claims."
+    )
+
+    prompt = f"""
+Create a chapter concept map for
+{student_class}, {subject}, {chapter}.
+
+IMPORTANT LANGUAGE RULE:
+Write ALL student-facing content in {selected_language}.
+
+This includes:
+- Chapter title
+- Overview
+- Concept titles
+- Explanations
+- Examples
+- Prerequisites
+- Practice questions
+- Connection labels
+
+Keep scientific and mathematical terminology accurate.
+Where useful, show the English scientific term in brackets.
+
+Topics supplied:
+{json.dumps(topics, ensure_ascii=False)}
+
+Student learning profile:
+{json.dumps(profile or {}, ensure_ascii=False)}
+
+Return JSON:
+
+{{
+    "chapter_title": "string",
+    "overview": "string",
+    "nodes": [
+        {{
+            "id": "string",
+            "title": "string",
+            "explanation": "string",
+            "example": "string",
+            "formula": "string",
+            "prerequisite": "string",
+            "practice": "string",
+            "difficulty": "Foundation|Core|Advanced"
+        }}
+    ],
+    "connections": [
+        {{
+            "from": "string",
+            "to": "string",
+            "label": "string"
+        }}
+    ]
+}}
+
+Include all supplied topics.
+Group logically.
+Explain prerequisite relationships.
+Create 8-24 nodes according to chapter breadth.
+Preserve scientific terms and formulas accurately.
+Adapt explanation depth and examples to the profile.
+Do not infer IQ or diagnosis.
+Use only curriculum-grounded content.
+"""
+
     data = _json_response(prompt, system)
+
     if not isinstance(data.get("nodes"), list) or not data["nodes"]:
-        raise ValueError("AI did not create a valid concept map. Please try again.")
-    data.setdefault("connections", [])
-    if not isinstance(data["connections"], list):
-        data["connections"] = []
-    for node in data["nodes"]:
-        if not isinstance(node, dict):
-            continue
-        for field in ("id", "title", "explanation", "example", "formula", "prerequisite", "practice", "difficulty"):
-            node.setdefault(field, "")
+        raise ValueError(
+            "AI could not create a valid concept map. Please retry."
+        )
+
     return data
 
-def make_notebook(student_class, subject, chapter, language, topics, profile=None):
-    """Build detailed, original notes in small topic batches to avoid truncation."""
-    lang = LANG_NAMES.get(language, language)
-    system = "You are an excellent NCERT-aligned school teacher and textbook-note author. Return valid JSON only. Write original explanations; never copy textbook passages."
-    sections = []
-    # Two topics per call: detailed explanations remain readable and are less likely to truncate.
-    batches = [topics[i:i + 2] for i in range(0, len(topics), 2)]
-    for batch_no, batch in enumerate(batches, 1):
-        prompt = f'''Create detailed, easy-to-study notes for these topics from {student_class} {subject}, chapter {chapter}.
-Curriculum edition: NCERT 2025-26. Language: {lang}. Topics in exact order: {json.dumps(batch, ensure_ascii=False)}.
-Student learning context: {json.dumps(profile or {}, ensure_ascii=False)}.
-Return JSON only with {{"sections":[{{"topic":str,"learning_goals":[str],"simple_explanation":str,"detailed_explanation":str,"definitions":[str],"key_points":[str],"formula_or_terms":[str],"step_by_step_method":[str],"worked_examples":[{{"question":str,"solution_steps":[str],"final_answer":str}}],"real_life_connection":str,"common_mistakes":[str],"exam_focus":[str],"practice_questions":[{{"question":str,"answer":str,"difficulty":"Basic|Standard|Challenge"}}],"quick_recall":[str]}}]}}.
-For EACH topic: teach from basics to the expected class level, explain every important idea in simple words, define terms, show formula meaning and units where relevant, show stepwise derivations/methods where appropriate, include at least 2 fully worked examples for numerical/problem-solving topics (otherwise 1 meaningful example), 5 practice questions with answers, common mistakes and quick revision. Use headings/paragraphs/bullets in string fields. Do not pad with repetition. Do not invent syllabus topics or facts. If a field is not relevant, use an empty list/string. Preserve the topic order.'''
-        result = _json_response(prompt, system)
-        got = result.get("sections", [])
-        if not isinstance(got, list) or not got:
-            raise ValueError(f"Notebook topic batch {batch_no} was incomplete. Please retry.")
-        sections.extend(got)
-    return {
-        "title": f"{student_class} {subject} | {chapter} — Study Notebook",
-        "intro": f"NCERT 2025-26 aligned original study notes. Topics are explained in sequence, from basic understanding to exam practice. These are learning notes, not reproduced textbook pages.",
-        "sections": sections,
-        "chapter_summary": "\n\n".join([f"{x.get('topic','Topic')}: " + "; ".join(x.get('quick_recall', [])[:3]) for x in sections]),
-        "revision_checklist": [f"I can explain {x.get('topic','this topic')} in my own words" for x in sections] + ["I have revised the key terms and formulas", "I have attempted the practice questions"]
+
+# ============================================================
+# AI STUDY NOTEBOOK GENERATOR
+# ============================================================
+
+def make_notebook(
+    student_class,
+    subject,
+    chapter,
+    language,
+    topics,
+    profile=None
+):
+
+    selected_language = LANG_NAMES.get(language, language)
+
+    system = (
+        "You are a careful textbook-aligned school teacher. "
+        "Create original notes, not copied textbook passages. "
+        "Return valid JSON only."
+    )
+
+    prompt = f"""
+Create a complete, original student-friendly digital notebook
+for {student_class}, {subject}, chapter {chapter}.
+
+IMPORTANT LANGUAGE RULE:
+Write ALL student-facing content in {selected_language}.
+
+This includes:
+- Notebook title and introduction
+- Topic explanations
+- Definitions
+- Key points
+- Formulas and terms
+- Worked examples
+- Common mistakes
+- Quick revision
+- Practice questions and answers
+- Chapter summary
+- Revision checklist
+
+Keep standard scientific terminology and formulas accurate.
+Where useful, include English technical terms in brackets.
+
+Topics:
+{json.dumps(topics, ensure_ascii=False)}
+
+Learning profile:
+{json.dumps(profile or {}, ensure_ascii=False)}
+
+Return JSON:
+
+{{
+    "title": "string",
+    "intro": "string",
+    "sections": [
+        {{
+            "topic": "string",
+            "explanation": "string",
+            "key_points": ["string"],
+            "formula_or_terms": ["string"],
+            "worked_example": "string",
+            "common_mistake": "string",
+            "quick_recall": ["string"],
+            "practice_questions": ["string"]
+        }}
+    ],
+    "chapter_summary": "string",
+    "revision_checklist": ["string"]
+}}
+
+Cover every topic and subtopic in the supplied order.
+Make notes comprehensive but clear.
+Use original explanations.
+Include equations only when relevant.
+Never claim exact NCERT wording.
+Do not invent unsupported facts.
+"""
+
+    data = _json_response(prompt, system)
+
+    if not isinstance(data.get("sections"), list) or not data["sections"]:
+        raise ValueError(
+            "Notebook generation failed. Please retry."
+        )
+
+    return data
+
+
+# ============================================================
+# PREMIUM HERO BANNER
+# ============================================================
+
+def _render_concept_hero():
+
+    st.markdown("""
+    <style>
+
+    .cm-hero {
+        position: relative;
+        overflow: hidden;
+        padding: 34px 32px;
+        min-height: 255px;
+        border-radius: 22px;
+        margin-bottom: 22px;
+
+        border: 1px solid rgba(196,181,253,0.25);
+
+        background:
+            radial-gradient(
+                circle at 88% 15%,
+                rgba(124,58,237,0.48),
+                transparent 32%
+            ),
+            radial-gradient(
+                circle at 65% 100%,
+                rgba(79,70,229,0.22),
+                transparent 38%
+            ),
+            linear-gradient(
+                110deg,
+                #09091F 0%,
+                #15113B 43%,
+                #302071 75%,
+                #43218B 100%
+            );
+
+        box-shadow: 0 14px 38px rgba(15,10,55,0.25);
     }
 
-def _save_notebook_to_cloud(supabase_client, student_id, notebook_key, book):
-    if supabase_client is None:
-        return False
-    try:
-        supabase_client.table("generated_notebooks").upsert({
-            "student_id": str(student_id),
-            "notebook_key": str(notebook_key),
-            "payload": book,
-        }, on_conflict="student_id,notebook_key").execute()
-        return True
-    except Exception as exc:
-        st.warning(f"Notebook cloud save unavailable: {exc}")
-        return False
+    .cm-hero::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+
+        background-image: radial-gradient(
+            rgba(255,255,255,0.18) 1px,
+            transparent 1px
+        );
+
+        background-size: 23px 23px;
+        opacity: 0.22;
+        pointer-events: none;
+    }
+
+    .cm-orbit {
+        position: absolute;
+        width: 205px;
+        height: 205px;
+
+        right: 8%;
+        top: 50%;
+        transform: translateY(-50%);
+
+        border: 1px solid rgba(196,181,253,0.25);
+        border-radius: 50%;
+
+        box-shadow:
+            0 0 0 25px rgba(196,181,253,0.035),
+            0 0 0 55px rgba(196,181,253,0.025);
+
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+    }
+
+    .cm-orbit-inner {
+        width: 135px;
+        height: 135px;
+        border-radius: 50%;
+        border: 1px solid rgba(196,181,253,0.3);
+
+        display: flex;
+        align-items: center;
+        justify-content: center;
+
+        background: radial-gradient(
+            circle,
+            rgba(124,58,237,0.25),
+            transparent 70%
+        );
+    }
+
+    .cm-orbit-center {
+        width: 82px;
+        height: 82px;
+        border-radius: 50%;
+
+        display: flex;
+        align-items: center;
+        justify-content: center;
+
+        color: white;
+        font-size: 36px;
+
+        background: linear-gradient(
+            135deg,
+            #312E81,
+            #7C3AED
+        );
+
+        border: 2px solid rgba(196,181,253,0.5);
+        box-shadow: 0 0 25px rgba(139,92,246,0.6);
+    }
+
+    .cm-light {
+        position: absolute;
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        pointer-events: none;
+    }
+
+    .cm-light-one {
+        background: #14B8A6;
+        right: 29%;
+        top: 48%;
+        box-shadow: 0 0 14px #14B8A6;
+    }
+
+    .cm-light-two {
+        background: #C4B5FD;
+        right: 5%;
+        top: 39%;
+        box-shadow: 0 0 14px #C4B5FD;
+    }
+
+    .cm-hero-content {
+        position: relative;
+        z-index: 2;
+        max-width: 720px;
+    }
+
+    .cm-kicker {
+        display: inline-block;
+        padding: 9px 16px;
+        border-radius: 30px;
+
+        color: #E0D7FF;
+        background: rgba(196,181,253,0.10);
+        border: 1px solid rgba(196,181,253,0.25);
+
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 1.7px;
+        margin-bottom: 15px;
+    }
+
+    .cm-hero h1 {
+        color: #FFFFFF !important;
+        font-size: clamp(26px, 3.2vw, 39px);
+        font-weight: 850;
+        letter-spacing: -1.2px;
+        margin: 0 0 12px 0;
+    }
+
+    .cm-highlight {
+        margin: 12px 0;
+        font-size: 19px;
+        font-weight: 800;
+        letter-spacing: 0.5px;
+    }
+
+    .cm-highlight span:nth-child(1) {
+        color: #A5B4FC;
+    }
+
+    .cm-highlight span:nth-child(2) {
+        color: #C4B5FD;
+    }
+
+    .cm-highlight span:nth-child(3) {
+        color: #5EEAD4;
+    }
+
+    .cm-hero p {
+        color: #D4D1ED !important;
+        font-size: 15px;
+        line-height: 1.8;
+        margin: 0;
+        max-width: 650px;
+    }
+
+    @media(max-width:700px) {
+        .cm-hero {
+            padding: 24px 20px;
+            min-height: 220px;
+        }
+
+        .cm-orbit {
+            right: -110px;
+            opacity: 0.35;
+        }
+
+        .cm-hero-content {
+            max-width: 100%;
+        }
+    }
+
+    </style>
+
+    <div class="cm-hero">
+
+        <div class="cm-hero-content">
+
+            <div class="cm-kicker">
+                ✦ YOUR PERSONAL KNOWLEDGE UNIVERSE
+            </div>
+
+            <h1>🧠 AI Concept Mapper</h1>
+
+            <div class="cm-highlight">
+                <span>Explore</span> ·
+                <span>Connect</span> ·
+                <span>Understand</span>
+            </div>
+
+            <p>
+                Transform complex chapters into connected visual concepts,
+                understand important relationships and create your own
+                personalized AI-powered study notebook.
+            </p>
+
+        </div>
+
+        <div class="cm-orbit">
+            <div class="cm-orbit-inner">
+                <div class="cm-orbit-center">✦</div>
+            </div>
+        </div>
+
+        <div class="cm-light cm-light-one"></div>
+        <div class="cm-light cm-light-two"></div>
+
+    </div>
+    """, unsafe_allow_html=True)
 
 
-def _load_notebook_from_cloud(supabase_client, student_id, notebook_key):
-    if supabase_client is None:
-        return None
-    try:
-        result = (supabase_client.table("generated_notebooks")
-                  .select("payload")
-                  .eq("student_id", str(student_id))
-                  .eq("notebook_key", str(notebook_key))
-                  .limit(1).execute())
-        rows = getattr(result, "data", None) or []
-        return rows[0].get("payload") if rows else None
-    except Exception:
-        return None
+# ============================================================
+# MAIN CONCEPT MAPPER
+# ============================================================
 
+def render_concept_mapper(
+    st,
+    user,
+    chapter_fn,
+    topic_fn,
+    profile_fn=None,
+    default_language="English",
+    event_logger=None
+):
 
-def _save_concept_map_to_cloud(supabase_client, student_id, map_key, data):
-    if supabase_client is None:
-        return False
-    try:
-        supabase_client.table("generated_concept_maps").upsert({
-            "student_id": str(student_id), "map_key": str(map_key),
-            "payload": data, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        }, on_conflict="student_id,map_key").execute()
-        return True
-    except Exception as exc:
-        st.warning(f"Concept map cloud save unavailable: {type(exc).__name__}")
-        return False
+    # HERO BANNER
+    _render_concept_hero()
 
-def _load_concept_map_from_cloud(supabase_client, student_id, map_key):
-    if supabase_client is None:
-        return None
-    try:
-        result = (supabase_client.table("generated_concept_maps").select("payload")
-                  .eq("student_id", str(student_id)).eq("map_key", str(map_key))
-                  .limit(1).execute())
-        rows = result.data or []
-        return rows[0].get("payload") if rows else None
-    except Exception:
-        return None
+    st.caption(
+        "Class → Subject → Chapter → Language → "
+        "Personalized Concept Map + Notebook"
+    )
 
-
-def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, default_language="English", event_logger=None, supabase_client=None):
-    st.markdown("## 🧠 AI Concept Mapper")
-    st.caption("Class → Subject → Chapter → Language → Personalized Concept Map + Notebook")
     grade = user.get("grade") or "Class 9"
+
     if grade == "Not applicable":
-        st.warning("The student grade must be selected in the profile to use the Concept Mapper.")
+        st.warning(
+            "A student class must be selected in the profile "
+            "to use the Concept Mapper."
+        )
         return
-    lang = default_language if default_language in ("English", "Gujarati", "हिन्दी") else "English"
-    st.caption(f"Learning language: {lang} · Set it from the website language selector.")
-    board = st.selectbox("Curriculum / Board", ["GSEB / NCERT", "NCERT / CBSE"], key="cm_board")
+
+    # --------------------------------------------------------
+    # LANGUAGE SELECTION
+    # --------------------------------------------------------
+
+    language_options = [
+        "English",
+        "ગુજરાતી",
+        "हिन्दी"
+    ]
+
+    if default_language not in language_options:
+        default_language = "English"
+
+    lang = st.selectbox(
+        "🌐 Select Your Learning Language",
+        options=language_options,
+        index=language_options.index(default_language),
+        key="cm_learning_language"
+    )
+
+    st.caption(
+        f"Your selected learning language: {lang}"
+    )
+
+    # --------------------------------------------------------
+    # CURRICULUM SELECTION
+    # --------------------------------------------------------
+
+    board = st.selectbox(
+        "Curriculum / Board",
+        ["GSEB / GCERT", "NCERT / CBSE"],
+        key="cm_board"
+    )
+
     subjects_by_class = {
-      "Class 6":["Mathematics","Science","Social Science","English","Gujarati","Hindi","Sanskrit"],
-      "Class 7":["Mathematics","Science","Social Science","English","Gujarati","Hindi","Sanskrit"],
-      "Class 8":["Mathematics","Science","Social Science","English","Gujarati","Hindi","Sanskrit"],
-      "Class 9":["Mathematics","Science","Social Science","English","Gujarati","Hindi","Sanskrit"],
-      "Class 10":["Mathematics","Science","Social Science","English","Gujarati","Hindi","Sanskrit"],
-      "Class 11":["Physics","Chemistry","Mathematics","Biology","English","Gujarati","Accountancy","Economics","Statistics","Business Studies","Computer Science"],
-      "Class 12":["Physics","Chemistry","Mathematics","Biology","English","Gujarati","Accountancy","Economics","Statistics","Business Studies","Computer Science"]}
+
+        "Class 6": [
+            "Mathematics", "Science", "Social Science",
+            "English", "Gujarati", "Hindi", "Sanskrit"
+        ],
+
+        "Class 7": [
+            "Mathematics", "Science", "Social Science",
+            "English", "Gujarati", "Hindi", "Sanskrit"
+        ],
+
+        "Class 8": [
+            "Mathematics", "Science", "Social Science",
+            "English", "Gujarati", "Hindi", "Sanskrit"
+        ],
+
+        "Class 9": [
+            "Mathematics", "Science", "Social Science",
+            "English", "Gujarati", "Hindi", "Sanskrit"
+        ],
+
+        "Class 10": [
+            "Mathematics", "Science", "Social Science",
+            "English", "Gujarati", "Hindi", "Sanskrit"
+        ],
+
+        "Class 11": [
+            "Physics", "Chemistry", "Mathematics",
+            "Biology", "English", "Gujarati",
+            "Accountancy", "Economics", "Statistics",
+            "Business Studies", "Computer Science"
+        ],
+
+        "Class 12": [
+            "Physics", "Chemistry", "Mathematics",
+            "Biology", "English", "Gujarati",
+            "Accountancy", "Economics", "Statistics",
+            "Business Studies", "Computer Science"
+        ]
+    }
+
     subjects = subjects_by_class.get(grade, [])
+
     if not subjects:
-        st.warning("Choose a Class 6–12 student account to use the Concept Mapper.")
+        st.warning(
+            "Choose a Class 6–12 student account to use the Concept Mapper."
+        )
         return
-    subject = st.selectbox("Choose subject", subjects, key="cm_subject")
-    edition = "2025-26"
+
+    subject = st.selectbox(
+        "Choose subject",
+        subjects,
+        key="cm_subject"
+    )
+
+    edition = "2026-27"
+
     if "GSEB" in board:
-        st.caption("Curriculum reference: Gujarat State School Textbook Board. Confirm chapter titles with the current school textbook.")
-        st.markdown("[Official Gujarat textbook portal](https://gsbstb.online/)")
+
+        st.caption(
+            "Curriculum reference: Gujarat State School Textbook Board. "
+            "Confirm chapter titles with the current school textbook."
+        )
+
+        st.markdown(
+            "[Official Gujarat textbook portal](https://gsbstb.online/)"
+        )
+
     else:
-        st.caption("Curriculum reference: NCERT. Confirm chapter titles with the current school textbook.")
-        st.markdown("[Official NCERT textbook portal](https://ncert.nic.in/textbook.php)")
-    if st.button("Load complete chapter list", type="primary", key="cm_load_chapters"):
+
+        st.caption(
+            "Curriculum reference: NCERT. "
+            "Confirm chapter titles with the current school textbook."
+        )
+
+        st.markdown(
+            "[Official NCERT textbook portal](https://ncert.nic.in/textbook.php)"
+        )
+
+    # --------------------------------------------------------
+    # CHAPTER LIST
+    # --------------------------------------------------------
+
+    if st.button(
+        "Load complete chapter list",
+        type="primary",
+        key="cm_load_chapters"
+    ):
+
         try:
-            with st.spinner("Curriculum chapters loading..."):
-                chapters = chapter_fn(grade, subject, edition=edition, board=board)
-                if not isinstance(chapters, list):
-                    chapters = []
-                st.session_state["cm_chapters"] = [str(x) for x in chapters if str(x).strip()]
-                st.session_state["cm_chapter_context"] = f"{grade}|{board}|{subject}|{edition}"
+
+            with st.spinner("Loading curriculum chapters..."):
+
+                chapters = chapter_fn(
+                    grade,
+                    subject,
+                    edition=edition,
+                    board=board
+                )
+
+                st.session_state["cm_chapters"] = chapters
+
+                st.session_state["cm_chapter_context"] = (
+                    f"{grade}|{board}|{subject}|{edition}"
+                )
+
                 st.session_state.pop("cm_topics", None)
                 st.session_state.pop("cm_topic_context", None)
+
         except Exception as exc:
-            st.session_state["cm_chapters"] = []
-            st.error(f"Chapter list error: {exc}")
+            st.error(f"Chapter loading error: {exc}")
+
     chapters = st.session_state.get("cm_chapters", [])
-    if st.session_state.get("cm_chapter_context") != f"{grade}|{board}|{subject}|{edition}":
+
+    if (
+        st.session_state.get("cm_chapter_context")
+        != f"{grade}|{board}|{subject}|{edition}"
+    ):
         chapters = []
+
     if not chapters:
-        st.info("Please load the chapter list first.")
+        st.info("First load the chapter list.")
         return
-    chapter = st.selectbox("Choose chapter", chapters, key="cm_chapter")
-    if st.button("Load chapter topics", key="cm_load_topics"):
+
+    chapter = st.selectbox(
+        "Choose chapter",
+        chapters,
+        key="cm_chapter"
+    )
+
+    # --------------------------------------------------------
+    # TOPIC LOADING
+    # --------------------------------------------------------
+
+    if st.button(
+        "Load chapter topics",
+        key="cm_load_topics"
+    ):
+
         try:
-            with st.spinner("Chapter topics loading..."):
-                loaded_topics = topic_fn(grade, subject, chapter, edition=edition, board=board)
-                if not isinstance(loaded_topics, list):
-                    loaded_topics = []
-                st.session_state["cm_topics"] = [str(x) for x in loaded_topics if str(x).strip()]
-                st.session_state["cm_topic_context"] = f"{grade}|{board}|{subject}|{chapter}|{edition}"
+
+            with st.spinner("Loading chapter topics..."):
+
+                st.session_state["cm_topics"] = topic_fn(
+                    grade,
+                    subject,
+                    chapter,
+                    edition=edition,
+                    board=board
+                )
+
+                st.session_state["cm_topic_context"] = (
+                    f"{grade}|{board}|{subject}|{chapter}|{edition}"
+                )
+
         except Exception as exc:
-            st.session_state["cm_topics"] = []
-            st.error(f"Chapter topics error: {exc}")
+            st.error(f"Topic loading error: {exc}")
+
     topics = st.session_state.get("cm_topics", [])
-    if st.session_state.get("cm_topic_context") != f"{grade}|{board}|{subject}|{chapter}|{edition}":
+
+    if (
+        st.session_state.get("cm_topic_context")
+        != f"{grade}|{board}|{subject}|{chapter}|{edition}"
+    ):
         topics = []
+
     if not topics:
-        st.info("Please select a chapter and then load its topics.")
+        st.info("Select a chapter and load its topics.")
         return
-    st.markdown("**Chapter topics**")
+
+    st.markdown("**Chapter Topics**")
     st.write(" · ".join(topics))
+
+    # --------------------------------------------------------
+    # PERSONALIZED LEARNING PROFILE
+    # --------------------------------------------------------
+
     try:
-        profile = profile_fn(user.get("id")) if profile_fn else {}
+
+        profile = (
+            profile_fn(user.get("id"))
+            if profile_fn else {}
+        )
+
         if not isinstance(profile, dict):
             profile = {}
+
     except Exception:
         profile = {}
-    if st.button("✨ Generate my personalized concept map", type="primary", key="cm_generate"):
+
+    # --------------------------------------------------------
+    # UNIQUE GENERATION KEY
+    # --------------------------------------------------------
+
+    key = (
+        f"{user.get('id')}|{grade}|{board}|"
+        f"{subject}|{chapter}|{lang}"
+    )
+
+    # --------------------------------------------------------
+    # GENERATE CONCEPT MAP
+    # --------------------------------------------------------
+
+    if st.button(
+        "✨ Generate My Personalized Concept Map",
+        type="primary",
+        key="cm_generate"
+    ):
+
         try:
-            with st.spinner("Your concepts are being mapped..."):
-                st.session_state["cm_map_result"] = make_concept_map(grade, subject, chapter, lang, topics, profile)
-                st.session_state["cm_map_key"] = f"{user.get('id')}|{grade}|{board}|{subject}|{chapter}|{lang}"
-                map_saved = _save_concept_map_to_cloud(supabase_client, user.get("id"), st.session_state["cm_map_key"], st.session_state["cm_map_result"])
-                if map_saved:
-                    st.success("Concept map saved to your private cloud account.")
+
+            with st.spinner("Creating your personalized concept map..."):
+
+                result = make_concept_map(
+                    grade,
+                    subject,
+                    chapter,
+                    lang,
+                    topics,
+                    profile
+                )
+
+                st.session_state["cm_map_result"] = result
+                st.session_state["cm_map_key"] = key
+
                 if event_logger:
-                    event_logger("concept_map_generated", subject, chapter, f"Language: {lang}; nodes: {len(st.session_state['cm_map_result'].get('nodes', []))}")
+
+                    event_logger(
+                        "concept_map_generated",
+                        subject,
+                        chapter,
+                        (
+                            f"Language: {lang}; nodes: "
+                            f"{len(result.get('nodes', []))}"
+                        )
+                    )
+
         except Exception as exc:
             st.error(f"Concept map error: {exc}")
-    key = f"{user.get('id')}|{grade}|{board}|{subject}|{chapter}|{lang}"
-    if st.session_state.get("cm_map_loaded_key") != key:
-        saved_map = _load_concept_map_from_cloud(supabase_client, user.get("id"), key)
-        if saved_map:
-            st.session_state["cm_map_result"] = saved_map
-            st.session_state["cm_map_key"] = key
-        st.session_state["cm_map_loaded_key"] = key
+
+    # --------------------------------------------------------
+    # DISPLAY CONCEPT MAP
+    # --------------------------------------------------------
+
     data = st.session_state.get("cm_map_result")
-    if data and st.session_state.get("cm_map_key") == key:
-        st.subheader(data.get("chapter_title", chapter))
-        st.info(data.get("overview", ""))
-        # Graphviz is native to Streamlit and creates an actual connected visual map.
-        graph = ["digraph ConceptMap {", 'graph [bgcolor="transparent", rankdir=TB, nodesep="0.45", ranksep="0.65"];', 'node [shape=box, style="rounded,filled", fillcolor="#FFFFFF", color="#4F46E5", fontcolor="#0F0F2D", fontname="Arial", margin="0.18,0.12"];', 'edge [color="#7C3AED", fontcolor="#7C3AED", fontname="Arial"];']
+
+    if (
+        data
+        and st.session_state.get("cm_map_key") == key
+    ):
+
+        st.subheader(
+            data.get("chapter_title", chapter)
+        )
+
+        st.info(
+            data.get("overview", "")
+        )
+
+        graph = [
+            "digraph ConceptMap {",
+
+            'graph [bgcolor="transparent", rankdir=TB, nodesep="0.45", ranksep="0.65"];',
+
+            'node [shape=box, style="rounded,filled", fillcolor="#10233B", color="#36D9C5", fontcolor="white", fontname="Arial", margin="0.18,0.12"];',
+
+            'edge [color="#168DFF", fontcolor="#9B7BFF", fontname="Arial"];'
+        ]
+
         node_ids = set()
+
         for index, node in enumerate(data.get("nodes", []), 1):
-            raw_id = str(node.get("id", f"node_{index}"))
-            nid = re.sub(r"[^A-Za-z0-9_]", "_", raw_id) or f"node_{index}"
-            if nid in node_ids: nid = f"{nid}_{index}"
+
+            raw_id = str(
+                node.get("id", f"node_{index}")
+            )
+
+            nid = re.sub(
+                r"[^A-Za-z0-9_]",
+                "_",
+                raw_id
+            ) or f"node_{index}"
+
+            if nid in node_ids:
+                nid = f"{nid}_{index}"
+
             node_ids.add(nid)
             node["_safe_id"] = nid
-            title = str(node.get("title", nid))
-            graph.append(f"{json.dumps(nid)} [label={json.dumps(title, ensure_ascii=False)}];")
-        raw_to_safe = {str(n.get("id", f"node_{i}")): n.get("_safe_id") for i, n in enumerate(data.get("nodes", []), 1)}
+
+            title = str(
+                node.get("title", nid)
+            )
+
+            graph.append(
+                f"{json.dumps(nid)} "
+                f"[label={json.dumps(title, ensure_ascii=False)}];"
+            )
+
+        raw_to_safe = {
+            str(n.get("id", f"node_{i}")): n.get("_safe_id")
+            for i, n in enumerate(data.get("nodes", []), 1)
+        }
+
         for edge in data.get("connections", []):
-            a = raw_to_safe.get(str(edge.get("from", "")))
-            b = raw_to_safe.get(str(edge.get("to", "")))
+
+            a = raw_to_safe.get(
+                str(edge.get("from", ""))
+            )
+
+            b = raw_to_safe.get(
+                str(edge.get("to", ""))
+            )
+
             if a and b:
-                label = str(edge.get("label", ""))
-                graph.append(f"{json.dumps(a)} -> {json.dumps(b)} [label={json.dumps(label, ensure_ascii=False)}];")
+
+                label = str(
+                    edge.get("label", "")
+                )
+
+                graph.append(
+                    f"{json.dumps(a)} -> {json.dumps(b)} "
+                    f"[label={json.dumps(label, ensure_ascii=False)}];"
+                )
+
         graph.append("}")
-        st.graphviz_chart("\n".join(graph), use_container_width=True)
+
+        st.graphviz_chart(
+            "\n".join(graph),
+            use_container_width=True
+        )
+
+        # CONCEPT DETAILS
+
         for i, node in enumerate(data.get("nodes", []), 1):
-            with st.expander(f"{i}. {node.get('title','Concept')} · {node.get('difficulty','Core')}"):
-                st.write(node.get("explanation", ""))
-                if node.get("formula"): st.markdown(f"**Formula / Key terms:** {node['formula']}")
-                if node.get("prerequisite"): st.markdown(f"**Prerequisite:** {node['prerequisite']}")
-                if node.get("example"): st.markdown(f"**Example:** {node['example']}")
-                if node.get("practice"): st.markdown(f"**Try this:** {node['practice']}")
+
+            with st.expander(
+                f"{i}. {node.get('title', 'Concept')} · "
+                f"{node.get('difficulty', 'Core')}"
+            ):
+
+                st.write(
+                    node.get("explanation", "")
+                )
+
+                if node.get("formula"):
+                    st.markdown(
+                        f"**Formula / Key terms:** {node['formula']}"
+                    )
+
+                if node.get("prerequisite"):
+                    st.markdown(
+                        f"**Prerequisite:** {node['prerequisite']}"
+                    )
+
+                if node.get("example"):
+                    st.markdown(
+                        f"**Example:** {node['example']}"
+                    )
+
+                if node.get("practice"):
+                    st.markdown(
+                        f"**Try this:** {node['practice']}"
+                    )
+
+    # ========================================================
+    # AI CHAPTER NOTEBOOK
+    # ========================================================
+
     st.divider()
-    st.markdown("### 📒 AI Generated Study Notebook")
-    st.caption("AI-generated topic-wise notes for reading, presented in a student-friendly handwritten-style study layout.")
-    if st.session_state.get("cm_notebook_loaded_key") != key:
-        saved_book = _load_notebook_from_cloud(supabase_client, user.get("id"), key)
-        if saved_book:
-            st.session_state["cm_notebook_result"] = saved_book
-            st.session_state["cm_notebook_key"] = key
-        st.session_state["cm_notebook_loaded_key"] = key
-    if st.button("✨ Generate complete study notebook", key="cm_make_notebook"):
+
+    st.markdown("### 📒 AI Chapter Notebook")
+
+    st.caption(
+        f"Your notebook will be generated in {lang}."
+    )
+
+    if st.button(
+        "✨ Create Complete Chapter Notebook",
+        key="cm_make_notebook"
+    ):
+
         try:
-            with st.spinner("Your chapter notebook is being prepared..."):
-                st.session_state["cm_notebook_result"] = make_notebook(grade, subject, chapter, lang, topics, profile)
+
+            with st.spinner("Preparing your study notebook..."):
+
+                book = make_notebook(
+                    grade,
+                    subject,
+                    chapter,
+                    lang,
+                    topics,
+                    profile
+                )
+
+                st.session_state["cm_notebook_result"] = book
                 st.session_state["cm_notebook_key"] = key
-                cloud_saved = _save_notebook_to_cloud(supabase_client, user.get("id"), key, st.session_state["cm_notebook_result"])
-                if cloud_saved:
-                    st.success("Notebook saved to your private cloud account.")
+
                 if event_logger:
-                    event_logger("chapter_notebook_generated", subject, chapter, f"Language: {lang}; sections: {len(st.session_state['cm_notebook_result'].get('sections', []))}")
+
+                    event_logger(
+                        "chapter_notebook_generated",
+                        subject,
+                        chapter,
+                        (
+                            f"Language: {lang}; sections: "
+                            f"{len(book.get('sections', []))}"
+                        )
+                    )
+
         except Exception as exc:
             st.error(f"Notebook error: {exc}")
+
     book = st.session_state.get("cm_notebook_result")
-    if book and st.session_state.get("cm_notebook_key") == key:
-        st.markdown("<div style='padding:22px;border-radius:18px;background:radial-gradient(circle at 88% 8%,rgba(196,181,253,.24),transparent 34%),linear-gradient(120deg,#0B0B22,#24205B 62%,#4F46E5);border:1px solid #7C3AED;color:#f5f8ff'><div style='font-size:12px;letter-spacing:2px;color:#C4B5FD'>AB SCHOOL LOOP AI · DIGITAL STUDY EDITION</div><h2 style='margin:8px 0;color:#fff'>📘 {}</h2><div style='color:#d5e7ff'>AI-generated study notes · Topic-wise detailed learning notes · {} topics</div></div>".format(book.get("title", chapter), len(book.get("sections", []))), unsafe_allow_html=True)
-        st.caption(book.get("intro", ""))
-        st.progress(1.0, text=f"Notebook ready · {len(book.get('sections', []))} topic sections")
+
+    # --------------------------------------------------------
+    # DISPLAY NOTEBOOK
+    # --------------------------------------------------------
+
+    if (
+        book
+        and st.session_state.get("cm_notebook_key") == key
+    ):
+
+        st.subheader(
+            book.get("title", chapter)
+        )
+
+        st.write(
+            book.get("intro", "")
+        )
+
         for i, sec in enumerate(book.get("sections", []), 1):
-            with st.expander(f"📖 {i:02d} · {sec.get('topic','Topic')}", expanded=(i == 1)):
-                if sec.get("learning_goals"):
-                    st.markdown("#### 🎯 What you will learn")
-                    for v in sec["learning_goals"]: st.markdown(f"- {v}")
-                st.markdown("#### 💡 Understand it simply")
-                st.write(sec.get("simple_explanation", ""))
-                st.markdown("#### 📚 Detailed explanation")
-                st.write(sec.get("detailed_explanation", ""))
-                for label, field in [("Definitions & important terms","definitions"),("Key points","key_points"),("Formula / symbols / units","formula_or_terms"),("Step-by-step method / derivation","step_by_step_method")]:
+
+            with st.expander(
+                f"Page {i} · {sec.get('topic', 'Topic')}",
+                expanded=(i == 1)
+            ):
+
+                st.write(
+                    sec.get("explanation", "")
+                )
+
+                for label, field in [
+                    ("Key Points", "key_points"),
+                    ("Formula / Terms", "formula_or_terms"),
+                    ("Quick Recall", "quick_recall"),
+                    ("Practice Questions", "practice_questions")
+                ]:
+
                     vals = sec.get(field, [])
+
                     if vals:
-                        st.markdown(f"#### {label}")
-                        for val in vals: st.markdown(f"- {val}")
-                for j, ex in enumerate(sec.get("worked_examples", []), 1):
-                    st.markdown(f"#### ✍️ Worked example {j}")
-                    st.markdown(f"**Question:** {ex.get('question','')}")
-                    for step in ex.get("solution_steps", []): st.markdown(f"- {step}")
-                    st.success(f"Answer: {ex.get('final_answer','')}")
-                if sec.get("real_life_connection"):
-                    st.info(f"🌍 Real-life connection: {sec['real_life_connection']}")
-                for label, field in [("⚠️ Common mistakes","common_mistakes"),("🎓 Exam focus","exam_focus"),("⚡ Quick recall","quick_recall")]:
-                    vals = sec.get(field, [])
-                    if vals:
-                        st.markdown(f"#### {label}")
-                        for val in vals: st.markdown(f"- {val}")
-                if sec.get("practice_questions"):
-                    st.markdown("#### 📝 Practice with answers")
-                    for j, q in enumerate(sec["practice_questions"], 1):
-                        with st.container(border=True):
-                            st.markdown(f"**Q{j}. {q.get('question','')}**")
-                            st.caption(f"{q.get('difficulty','Standard')} · Answer: {q.get('answer','')}")
-        st.markdown("### 🧠 Complete chapter recap")
-        st.write(book.get("chapter_summary", ""))
-        st.markdown("### ✅ Revision checklist")
-        for item in book.get("revision_checklist", []): st.markdown(f"- [ ] {item}")
-        st.download_button("⬇️ Download complete notebook (Markdown)", _notebook_md(book).encode("utf-8"), file_name="AB_School_Loop_AI_Chapter_Notes.md", mime="text/markdown", use_container_width=True)
-        try:
-            pdf_bytes = _notebook_pdf(book, grade, subject, chapter)
-            st.download_button("📄 Download premium PDF notebook", pdf_bytes, file_name="AB_School_Loop_AI_Chapter_Notes.pdf", mime="application/pdf", use_container_width=True)
-        except Exception as pdf_error:
-            st.caption(f"PDF export unavailable: {pdf_error}. Markdown download is available.")
+
+                        st.markdown(f"**{label}**")
+
+                        for val in vals:
+                            st.markdown(f"- {val}")
+
+                if sec.get("worked_example"):
+
+                    st.markdown(
+                        f"**Worked Example:** "
+                        f"{sec['worked_example']}"
+                    )
+
+                if sec.get("common_mistake"):
+
+                    st.warning(
+                        sec["common_mistake"]
+                    )
+
+        st.markdown("### Chapter Summary")
+
+        st.write(
+            book.get("chapter_summary", "")
+        )
+
+        st.markdown("### Revision Checklist")
+
+        for item in book.get("revision_checklist", []):
+            st.markdown(f"- [ ] {item}")
+
+        # MARKDOWN DOWNLOAD
+
+        st.download_button(
+            "⬇️ Download Notebook (Markdown)",
+            _notebook_md(book).encode("utf-8"),
+            file_name="AB_School_Loop_AI_Chapter_Notes.md",
+            mime="text/markdown"
+        )
+
+
+# ============================================================
+# NOTEBOOK MARKDOWN EXPORT
+# ============================================================
 
 def _notebook_md(book):
-    lines = [f"# {book.get('title','Chapter Notebook')}", book.get("intro", "")]
+
+    lines = [
+        f"# {book.get('title', 'Chapter Notebook')}",
+        book.get("intro", "")
+    ]
+
     for sec in book.get("sections", []):
-        lines += [f"## {sec.get('topic','Topic')}", "### Learning goals"] + [f"- {x}" for x in sec.get("learning_goals", [])]
-        lines += ["### Simple explanation", sec.get("simple_explanation", ""), "### Detailed explanation", sec.get("detailed_explanation", "")]
-        for field, label in [("definitions","Definitions"),("key_points","Key points"),("formula_or_terms","Formula / terms"),("step_by_step_method","Step-by-step method"),("common_mistakes","Common mistakes"),("exam_focus","Exam focus"),("quick_recall","Quick recall")]:
-            lines += [f"### {label}"] + [f"- {x}" for x in sec.get(field, [])]
-        for j, ex in enumerate(sec.get("worked_examples", []), 1):
-            lines += [f"### Worked example {j}", f"**Question:** {ex.get('question','')}"] + [f"- {x}" for x in ex.get("solution_steps", [])] + [f"**Answer:** {ex.get('final_answer','')}"]
-        if sec.get("real_life_connection"): lines += ["### Real-life connection", sec["real_life_connection"]]
-        lines += ["### Practice questions"] + [f"- {q.get('question','')}\n  Answer: {q.get('answer','')}" for q in sec.get("practice_questions", [])]
-    lines += ["## Complete chapter recap", book.get("chapter_summary", ""), "## Revision checklist"] + [f"- [ ] {x}" for x in book.get("revision_checklist", [])]
+
+        lines += [
+            f"## {sec.get('topic', 'Topic')}",
+            sec.get("explanation", "")
+        ]
+
+        for field, label in [
+            ("key_points", "Key Points"),
+            ("formula_or_terms", "Formula / Terms"),
+            ("quick_recall", "Quick Recall"),
+            ("practice_questions", "Practice Questions")
+        ]:
+
+            lines += [
+                f"### {label}"
+            ] + [
+                f"- {x}"
+                for x in sec.get(field, [])
+            ]
+
+        lines += [
+            f"**Worked Example:** "
+            f"{sec.get('worked_example', '')}",
+
+            f"**Common Mistake:** "
+            f"{sec.get('common_mistake', '')}"
+        ]
+
+    lines += [
+        "## Chapter Summary",
+        book.get("chapter_summary", "")
+    ]
+
+    lines += [
+        "## Revision Checklist"
+    ]
+
+    lines += [
+        f"- [ ] {x}"
+        for x in book.get("revision_checklist", [])
+    ]
+
     return "\n\n".join(lines)
-
-
-def _notebook_pdf(book, grade, subject, chapter):
-    """Create a clean, multi-page A4 PDF; pages flow naturally with topic headings."""
-    from io import BytesIO
-    from reportlab.lib import colors
-    from reportlab.lib.enums import TA_CENTER
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.units import mm
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, KeepTogether
-    from xml.sax.saxutils import escape
-    buffer = BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=18*mm, leftMargin=18*mm, topMargin=20*mm, bottomMargin=18*mm, title=book.get("title", chapter), author="AB SCHOOL LOOP AI")
-    base = getSampleStyleSheet()
-    styles = {
-      "cover": ParagraphStyle("Cover", parent=base["Title"], fontName="Helvetica-Bold", fontSize=23, leading=29, textColor=colors.HexColor("#142B50"), alignment=TA_CENTER, spaceAfter=14),
-      "sub": ParagraphStyle("Sub", parent=base["Normal"], fontSize=10, leading=15, textColor=colors.HexColor("#52647A"), alignment=TA_CENTER, spaceAfter=8),
-      "h1": ParagraphStyle("H1x", parent=base["Heading1"], fontSize=17, leading=22, textColor=colors.HexColor("#145B91"), spaceBefore=12, spaceAfter=9),
-      "h2": ParagraphStyle("H2x", parent=base["Heading2"], fontSize=11, leading=15, textColor=colors.HexColor("#087F80"), spaceBefore=8, spaceAfter=4),
-      "body": ParagraphStyle("Bodyx", parent=base["BodyText"], fontSize=9.5, leading=14, textColor=colors.HexColor("#26364A"), spaceAfter=6),
-      "small": ParagraphStyle("Smallx", parent=base["BodyText"], fontSize=8.5, leading=12, textColor=colors.HexColor("#42536A"), spaceAfter=4),
-    }
-    story = [Spacer(1, 30*mm), Paragraph("AB SCHOOL LOOP AI", styles["sub"]), Paragraph(escape(book.get("title", "Chapter Notebook")), styles["cover"]), Paragraph(f"{escape(grade)} · {escape(subject)} · {escape(chapter)}", styles["sub"]), Spacer(1, 8*mm), Paragraph("NCERT 2025-26 aligned · Original topic-wise study notes", styles["sub"]), Spacer(1, 12*mm), Paragraph(escape(book.get("intro", "")), styles["body"]), PageBreak()]
-    def add(label, value, style="body"):
-        if value:
-            story.append(Paragraph(escape(str(label)), styles["h2"]))
-            story.append(Paragraph(escape(str(value)).replace("\n", "<br/>"), styles[style]))
-    def bullets(label, vals):
-        if vals:
-            story.append(Paragraph(escape(label), styles["h2"]))
-            for val in vals: story.append(Paragraph("• " + escape(str(val)).replace("\n", "<br/>"), styles["body"]))
-    for i, sec in enumerate(book.get("sections", []), 1):
-        story.append(Paragraph(f"Topic {i:02d}: {escape(str(sec.get('topic','Topic')))}", styles["h1"]))
-        add("Simple explanation", sec.get("simple_explanation")); add("Detailed explanation", sec.get("detailed_explanation"))
-        bullets("Learning goals", sec.get("learning_goals", [])); bullets("Definitions", sec.get("definitions", [])); bullets("Key points", sec.get("key_points", [])); bullets("Formula / terms", sec.get("formula_or_terms", [])); bullets("Step-by-step method", sec.get("step_by_step_method", []))
-        for j, ex in enumerate(sec.get("worked_examples", []), 1):
-            add(f"Worked example {j} · Question", ex.get("question")); bullets("Solution steps", ex.get("solution_steps", [])); add("Final answer", ex.get("final_answer"))
-        add("Real-life connection", sec.get("real_life_connection")); bullets("Common mistakes", sec.get("common_mistakes", [])); bullets("Exam focus", sec.get("exam_focus", [])); bullets("Practice questions", [f"{q.get('question','')} | Answer: {q.get('answer','')}" for q in sec.get("practice_questions", [])]); bullets("Quick recall", sec.get("quick_recall", []))
-    story.append(Paragraph("Complete chapter recap", styles["h1"])); add("Summary", book.get("chapter_summary")); bullets("Revision checklist", book.get("revision_checklist", []))
-    def footer(canvas, document):
-        canvas.saveState(); w, h = A4
-        canvas.setStrokeColor(colors.HexColor("#D9E5F2")); canvas.line(18*mm, 13*mm, w-18*mm, 13*mm)
-        canvas.setFont("Helvetica", 8); canvas.setFillColor(colors.HexColor("#64748B"))
-        canvas.drawString(18*mm, 8*mm, "AB SCHOOL LOOP AI · Study Notebook")
-        canvas.drawRightString(w-18*mm, 8*mm, f"Page {document.page}")
-        canvas.restoreState()
-    doc.build(story, onFirstPage=footer, onLaterPages=footer)
-    return buffer.getvalue()
