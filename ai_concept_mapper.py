@@ -1,16 +1,18 @@
 
 """
-AI CONCEPT MAPPER + CHAPTER NOTEBOOK
 AB SCHOOL LOOP AI
+AI CONCEPT MAPPER + CHAPTER NOTEBOOK
 
 Features:
+- Premium Hero Banner
 - English, Gujarati and Hindi
 - Gemini AI Concept Map
 - Chapter Notebook
-- Graphviz Concept Visualization
-- Markdown Notebook Download
+- Concept Explanations
+- Graphviz Visualization
+- Markdown Download
+- Fresh Gemini Client for every request
 - Compatible with existing app.py arguments
-- Fresh Gemini client for every request
 """
 
 import os
@@ -70,7 +72,6 @@ def _get_gemini_api_key():
 def _json_response(prompt, system):
 
     api_key = _get_gemini_api_key()
-
     last_error = None
 
     for attempt in range(2):
@@ -80,8 +81,6 @@ def _json_response(prompt, system):
         try:
 
             # Create a fresh client for every request.
-            # Do not reuse a cached or previously closed client.
-
             client = genai.Client(
                 api_key=api_key
             )
@@ -123,10 +122,9 @@ def _json_response(prompt, system):
         except Exception as exc:
 
             last_error = exc
-
             error_text = str(exc).lower()
 
-            # Retry only for a closed-client error.
+            # Retry only if client is closed.
             if (
                 "client has been closed" in error_text
                 or "client is closed" in error_text
@@ -137,7 +135,6 @@ def _json_response(prompt, system):
 
         finally:
 
-            # Close only the client created for this request.
             if client is not None:
                 try:
                     client.close()
@@ -150,7 +147,7 @@ def _json_response(prompt, system):
 
 
 # =========================================================
-# CONCEPT MAP GENERATOR
+# AI CONCEPT MAP GENERATOR
 # =========================================================
 
 def make_concept_map(
@@ -170,8 +167,8 @@ def make_concept_map(
     system = """
 You are an expert school curriculum teacher.
 
-Create accurate, detailed and student-friendly educational
-content.
+Create accurate, detailed and student-friendly
+educational content.
 
 Return valid JSON only.
 
@@ -255,7 +252,7 @@ IMPORTANT INSTRUCTIONS:
 
 
 # =========================================================
-# CHAPTER NOTEBOOK GENERATOR
+# AI NOTEBOOK GENERATOR
 # =========================================================
 
 def make_notebook(
@@ -419,7 +416,7 @@ def _notebook_md(book):
 
 
 # =========================================================
-# GRAPHVIZ SAFE TEXT
+# GRAPHVIZ TEXT ESCAPE
 # =========================================================
 
 def _graph_escape(value):
@@ -447,6 +444,7 @@ def render_concept_mapper(
     event_logger=None,
     supabase_client=None,
 ):
+
     """
     Compatible with existing app.py call:
 
@@ -460,107 +458,107 @@ def render_concept_mapper(
         event_logger=...,
         supabase_client=...
     )
-
-    Optional event_logger and supabase_client arguments
-    are accepted for app.py compatibility.
     """
 
-    # -----------------------------------------------------
+    # =====================================================
     # PREMIUM HERO BANNER
-    # -----------------------------------------------------
+    # =====================================================
 
-    st.markdown(
-        """
-        <style>
+    st.html("""
+    <style>
 
-        .cm-hero {
-            background:
-                radial-gradient(
-                    circle at 85% 20%,
-                    rgba(79,70,229,0.38),
-                    transparent 35%
-                ),
-                linear-gradient(
-                    120deg,
-                    #080D27 0%,
-                    #142B59 48%,
-                    #34216D 100%
-                );
+    .cm-hero {
+        background:
+            radial-gradient(
+                circle at 85% 20%,
+                rgba(79, 70, 229, 0.38),
+                transparent 35%
+            ),
+            linear-gradient(
+                120deg,
+                #080D27 0%,
+                #142B59 48%,
+                #34216D 100%
+            );
 
-            border: 1px solid rgba(147,197,253,0.22);
-            border-radius: 22px;
-            padding: 30px 28px;
-            margin-bottom: 22px;
-            color: white;
-            position: relative;
-            overflow: hidden;
-        }
+        border: 1px solid rgba(147, 197, 253, 0.22);
+        border-radius: 22px;
+        padding: 32px 30px;
+        margin-bottom: 22px;
+        color: #FFFFFF;
+        position: relative;
+        overflow: hidden;
+        font-family: Arial, sans-serif;
+    }
 
-        .cm-hero h1 {
-            color: white;
-            font-size: 30px;
-            font-weight: 850;
-            margin-bottom: 9px;
-        }
+    .cm-hero h1 {
+        color: #FFFFFF !important;
+        font-size: 31px;
+        font-weight: 850;
+        margin: 12px 0 10px 0;
+        line-height: 1.25;
+    }
 
-        .cm-hero p {
-            color: #D9E7FF;
-            font-size: 15px;
-            margin-bottom: 0;
-        }
+    .cm-hero p {
+        color: #D9E7FF !important;
+        font-size: 15px;
+        line-height: 1.7;
+        margin: 0;
+        max-width: 650px;
+    }
 
-        .cm-pill {
-            display: inline-block;
-            background: rgba(96,165,250,0.18);
-            border: 1px solid rgba(147,197,253,0.35);
-            color: #C7E5FF;
-            border-radius: 30px;
-            padding: 6px 13px;
-            font-size: 12px;
-            font-weight: 700;
-            margin-bottom: 13px;
-        }
+    .cm-pill {
+        display: inline-block;
+        background: rgba(96, 165, 250, 0.18);
+        border: 1px solid rgba(147, 197, 253, 0.35);
+        color: #C7E5FF !important;
+        border-radius: 30px;
+        padding: 7px 14px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 1.2px;
+    }
 
-        .cm-hero-glow {
-            position: absolute;
-            width: 190px;
-            height: 190px;
-            right: 35px;
-            top: -65px;
-            border-radius: 50%;
-            background: rgba(59,130,246,0.20);
-            filter: blur(35px);
-            pointer-events: none;
-        }
+    .cm-hero-glow {
+        position: absolute;
+        width: 190px;
+        height: 190px;
+        right: 35px;
+        top: -65px;
+        border-radius: 50%;
+        background: rgba(59, 130, 246, 0.22);
+        filter: blur(35px);
+        pointer-events: none;
+    }
 
-        </style>
+    </style>
 
-        <div class="cm-hero">
-            <div class="cm-hero-glow"></div>
+    <div class="cm-hero">
 
-            <div class="cm-pill">
-                SMART LEARNING · AI POWERED
-            </div>
+        <div class="cm-hero-glow"></div>
 
-            <h1>AI Concept Mapper</h1>
-
-            <p>
-                Understand concepts, discover connections
-                and build your personalized chapter notebook.
-            </p>
+        <div class="cm-pill">
+            SMART LEARNING · AI POWERED
         </div>
-        """,
-        unsafe_allow_html=True,
-    )
+
+        <h1>AI Concept Mapper</h1>
+
+        <p>
+            Understand concepts, discover connections
+            and build your personalized chapter notebook.
+        </p>
+
+    </div>
+    """)
 
     st.caption(
         "Class → Subject → Chapter → Language → "
         "Personalized Concept Map + Notebook"
     )
 
-    # -----------------------------------------------------
+    # =====================================================
     # STUDENT CLASS
-    # -----------------------------------------------------
+    # =====================================================
 
     grade = user.get("grade") or "Class 9"
 
@@ -573,9 +571,9 @@ def render_concept_mapper(
 
         return
 
-    # -----------------------------------------------------
-    # LANGUAGE
-    # -----------------------------------------------------
+    # =====================================================
+    # LANGUAGE SELECTION
+    # =====================================================
 
     if default_language not in LANG_OPTIONS:
         default_language = "English"
@@ -589,9 +587,9 @@ def render_concept_mapper(
         key="cm_lang",
     )
 
-    # -----------------------------------------------------
+    # =====================================================
     # SUBJECT SELECTION
-    # -----------------------------------------------------
+    # =====================================================
 
     subjects_by_class = {
 
@@ -670,9 +668,9 @@ def render_concept_mapper(
 
     edition = "2025-26"
 
-    # -----------------------------------------------------
+    # =====================================================
     # LOAD CHAPTERS
-    # -----------------------------------------------------
+    # =====================================================
 
     if st.button(
         "📖 Load Complete Chapter List",
@@ -732,9 +730,9 @@ def render_concept_mapper(
 
         return
 
-    # -----------------------------------------------------
+    # =====================================================
     # CHAPTER SELECTION
-    # -----------------------------------------------------
+    # =====================================================
 
     chapter = st.selectbox(
         "📘 Choose Chapter",
@@ -742,9 +740,9 @@ def render_concept_mapper(
         key="cm_chapter",
     )
 
-    # -----------------------------------------------------
+    # =====================================================
     # LOAD TOPICS
-    # -----------------------------------------------------
+    # =====================================================
 
     if st.button(
         "Load Chapter Topics",
@@ -805,9 +803,9 @@ def render_concept_mapper(
         " · ".join(topics)
     )
 
-    # -----------------------------------------------------
+    # =====================================================
     # STUDENT PROFILE
-    # -----------------------------------------------------
+    # =====================================================
 
     profile = {}
 
@@ -822,18 +820,18 @@ def render_concept_mapper(
         except Exception:
             profile = {}
 
-    # -----------------------------------------------------
-    # CURRENT RESULT KEY
-    # -----------------------------------------------------
+    # =====================================================
+    # RESULT KEY
+    # =====================================================
 
     current_key = (
         f"{user.get('id')}|{grade}|"
         f"{subject}|{chapter}|{lang}"
     )
 
-    # -----------------------------------------------------
+    # =====================================================
     # GENERATE CONCEPT MAP
-    # -----------------------------------------------------
+    # =====================================================
 
     st.divider()
 
@@ -868,15 +866,25 @@ def render_concept_mapper(
                     current_key
                 )
 
+                # Optional activity logging.
+                if event_logger:
+
+                    try:
+                        event_logger(
+                            "AI Concept Map Generated"
+                        )
+                    except Exception:
+                        pass
+
         except Exception as exc:
 
             st.error(
                 f"Concept Map Error: {exc}"
             )
 
-    # -----------------------------------------------------
+    # =====================================================
     # DISPLAY CONCEPT MAP
-    # -----------------------------------------------------
+    # =====================================================
 
     data = st.session_state.get(
         "cm_map_result"
@@ -1009,9 +1017,9 @@ def render_concept_mapper(
                         f"{node['practice']}"
                     )
 
-    # -----------------------------------------------------
+    # =====================================================
     # CHAPTER NOTEBOOK
-    # -----------------------------------------------------
+    # =====================================================
 
     st.divider()
 
@@ -1047,15 +1055,25 @@ def render_concept_mapper(
                     "cm_notebook_key"
                 ] = current_key
 
+                # Optional activity logging.
+                if event_logger:
+
+                    try:
+                        event_logger(
+                            "AI Chapter Notebook Generated"
+                        )
+                    except Exception:
+                        pass
+
         except Exception as exc:
 
             st.error(
                 f"Notebook Error: {exc}"
             )
 
-    # -----------------------------------------------------
+    # =====================================================
     # DISPLAY NOTEBOOK
-    # -----------------------------------------------------
+    # =====================================================
 
     book = st.session_state.get(
         "cm_notebook_result"
