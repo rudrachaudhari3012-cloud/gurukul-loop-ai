@@ -386,7 +386,7 @@ def render_concept_mapper(
             <div class="cm-pill">
                 SMART LEARNING · AI POWERED
             </div>
-            <h1>AI Concept Mapper</h1>
+            <h1>✦ AI Concept Mapper</h1>
             <p>
                 Understand concepts, discover connections
                 and build your personalized chapter notebook.
