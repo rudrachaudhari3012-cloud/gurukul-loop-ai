@@ -1,8 +1,12 @@
 
-"""AI Concept Mapper + Notebook for AB SCHOOL LOOP AI."""
+"""AI Concept Mapper + Chapter Notebook
+AB SCHOOL LOOP AI
+Supports English, Gujarati and Hindi.
+"""
 
 import json
 import re
+import os
 import streamlit as st
 from google import genai
 
@@ -12,28 +16,36 @@ MODEL = "gemini-3.5-flash-lite"
 LANG_NAMES = {
     "English": "English",
     "ગુજરાતી": "Gujarati",
+    "ગુજરાતી (Gujarati)": "Gujarati",
+    "ગુજરાતી": "Gujarati",
+    "ગુજરાતી": "Gujarati",
+    "ગુજરાતી": "Gujarati",
     "हिन्दी": "Hindi",
     "Gujarati": "Gujarati",
-    "Hindi": "Hindi"
+    "Hindi": "Hindi",
 }
 
+LANG_OPTIONS = ["English", "ગુજરાતી", "हिन्दी"]
 
-# ============================================================
-# GEMINI API
-# ============================================================
+
+# ---------------------------------------------------------
+# GEMINI CLIENT
+# ---------------------------------------------------------
 
 def _client():
+
     try:
         key = st.secrets.get("GEMINI_API_KEY", "")
     except Exception:
         key = ""
 
     if not key:
-        import os
         key = os.getenv("GEMINI_API_KEY", "")
 
     if not key:
-        raise ValueError("GEMINI_API_KEY is missing in Streamlit Secrets.")
+        raise ValueError(
+            "GEMINI_API_KEY Streamlit Secrets માં ઉમેરો."
+        )
 
     return genai.Client(api_key=key)
 
@@ -47,23 +59,25 @@ def _json_response(prompt, system):
             "system_instruction": system,
             "temperature": 0.25,
             "response_mime_type": "application/json",
-            "max_output_tokens": 8192
-        }
+            "max_output_tokens": 8192,
+        },
     )
+
+    raw = (response.text or "").strip()
 
     raw = re.sub(
         r"^```(?:json)?\s*|\s*```$",
         "",
-        (response.text or "").strip(),
-        flags=re.I
+        raw,
+        flags=re.I,
     )
 
     return json.loads(raw)
 
 
-# ============================================================
+# ---------------------------------------------------------
 # AI CONCEPT MAP GENERATOR
-# ============================================================
+# ---------------------------------------------------------
 
 def make_concept_map(
     student_class,
@@ -71,36 +85,23 @@ def make_concept_map(
     chapter,
     language,
     topics,
-    profile=None
+    profile=None,
 ):
 
-    selected_language = LANG_NAMES.get(language, language)
-
-    system = (
-        "You are an expert school curriculum teacher. "
-        "Return accurate, student-friendly JSON only. "
-        "Never invent official syllabus claims."
-    )
+    system = """
+    You are an expert school curriculum teacher.
+    Return accurate, student-friendly JSON only.
+    Never invent official syllabus claims.
+    """
 
     prompt = f"""
-Create a chapter concept map for
-{student_class}, {subject}, {chapter}.
+Create a chapter concept map for:
 
-IMPORTANT LANGUAGE RULE:
-Write ALL student-facing content in {selected_language}.
+Class: {student_class}
+Subject: {subject}
+Chapter: {chapter}
 
-This includes:
-- Chapter title
-- Overview
-- Concept titles
-- Explanations
-- Examples
-- Prerequisites
-- Practice questions
-- Connection labels
-
-Keep scientific and mathematical terminology accurate.
-Where useful, show the English scientific term in brackets.
+Language: {LANG_NAMES.get(language, language)}
 
 Topics supplied:
 {json.dumps(topics, ensure_ascii=False)}
@@ -108,55 +109,57 @@ Topics supplied:
 Student learning profile:
 {json.dumps(profile or {}, ensure_ascii=False)}
 
-Return JSON:
+Return JSON in this structure:
 
 {{
-    "chapter_title": "string",
-    "overview": "string",
-    "nodes": [
-        {{
-            "id": "string",
-            "title": "string",
-            "explanation": "string",
-            "example": "string",
-            "formula": "string",
-            "prerequisite": "string",
-            "practice": "string",
-            "difficulty": "Foundation|Core|Advanced"
-        }}
-    ],
-    "connections": [
-        {{
-            "from": "string",
-            "to": "string",
-            "label": "string"
-        }}
-    ]
+  "chapter_title": "string",
+  "overview": "string",
+  "nodes": [
+    {{
+      "id": "string",
+      "title": "string",
+      "explanation": "string",
+      "example": "string",
+      "formula": "string",
+      "prerequisite": "string",
+      "practice": "string",
+      "difficulty": "Foundation|Core|Advanced"
+    }}
+  ],
+  "connections": [
+    {{
+      "from": "string",
+      "to": "string",
+      "label": "string"
+    }}
+  ]
 }}
 
-Include all supplied topics.
-Group logically.
-Explain prerequisite relationships.
-Create 8-24 nodes according to chapter breadth.
-Preserve scientific terms and formulas accurately.
-Adapt explanation depth and examples to the profile.
-Do not infer IQ or diagnosis.
-Use only curriculum-grounded content.
+Instructions:
+- Include all supplied topics.
+- Group concepts logically.
+- Explain prerequisite relationships.
+- Create 8-24 nodes according to chapter breadth.
+- Preserve scientific terms and formulas accurately.
+- Adapt explanation depth and examples to the learning profile.
+- Do not infer IQ or diagnosis.
+- Use curriculum-grounded content only.
+- All student-facing text must be in the selected language.
 """
 
     data = _json_response(prompt, system)
 
     if not isinstance(data.get("nodes"), list) or not data["nodes"]:
         raise ValueError(
-            "AI could not create a valid concept map. Please retry."
+            "AI એ યોગ્ય Concept Map બનાવ્યો નથી. ફરી પ્રયાસ કરો."
         )
 
     return data
 
 
-# ============================================================
-# AI STUDY NOTEBOOK GENERATOR
-# ============================================================
+# ---------------------------------------------------------
+# AI NOTEBOOK GENERATOR
+# ---------------------------------------------------------
 
 def make_notebook(
     student_class,
@@ -164,39 +167,23 @@ def make_notebook(
     chapter,
     language,
     topics,
-    profile=None
+    profile=None,
 ):
 
-    selected_language = LANG_NAMES.get(language, language)
-
-    system = (
-        "You are a careful textbook-aligned school teacher. "
-        "Create original notes, not copied textbook passages. "
-        "Return valid JSON only."
-    )
+    system = """
+    You are a careful textbook-aligned school teacher.
+    Create original notes, not copied textbook passages.
+    Return valid JSON only.
+    """
 
     prompt = f"""
-Create a complete, original student-friendly digital notebook
-for {student_class}, {subject}, chapter {chapter}.
+Create a complete, original student-friendly digital notebook.
 
-IMPORTANT LANGUAGE RULE:
-Write ALL student-facing content in {selected_language}.
+Class: {student_class}
+Subject: {subject}
+Chapter: {chapter}
 
-This includes:
-- Notebook title and introduction
-- Topic explanations
-- Definitions
-- Key points
-- Formulas and terms
-- Worked examples
-- Common mistakes
-- Quick revision
-- Practice questions and answers
-- Chapter summary
-- Revision checklist
-
-Keep standard scientific terminology and formulas accurate.
-Where useful, include English technical terms in brackets.
+Language: {LANG_NAMES.get(language, language)}
 
 Topics:
 {json.dumps(topics, ensure_ascii=False)}
@@ -207,295 +194,99 @@ Learning profile:
 Return JSON:
 
 {{
-    "title": "string",
-    "intro": "string",
-    "sections": [
-        {{
-            "topic": "string",
-            "explanation": "string",
-            "key_points": ["string"],
-            "formula_or_terms": ["string"],
-            "worked_example": "string",
-            "common_mistake": "string",
-            "quick_recall": ["string"],
-            "practice_questions": ["string"]
-        }}
-    ],
-    "chapter_summary": "string",
-    "revision_checklist": ["string"]
+  "title": "string",
+  "intro": "string",
+  "sections": [
+    {{
+      "topic": "string",
+      "explanation": "string",
+      "key_points": ["string"],
+      "formula_or_terms": ["string"],
+      "worked_example": "string",
+      "common_mistake": "string",
+      "quick_recall": ["string"],
+      "practice_questions": ["string"]
+    }}
+  ],
+  "chapter_summary": "string",
+  "revision_checklist": ["string"]
 }}
 
-Cover every topic and subtopic in the supplied order.
-Make notes comprehensive but clear.
-Use original explanations.
-Include equations only when relevant.
-Never claim exact NCERT wording.
-Do not invent unsupported facts.
+Instructions:
+- Cover every supplied topic in order.
+- Make notes comprehensive but clear.
+- Use original explanations.
+- Include equations only when relevant.
+- Avoid unsupported facts.
+- Never claim exact NCERT wording.
+- All student-facing text must be in the selected language.
 """
 
     data = _json_response(prompt, system)
 
     if not isinstance(data.get("sections"), list) or not data["sections"]:
         raise ValueError(
-            "Notebook generation failed. Please retry."
+            "Notebook યોગ્ય રીતે બની નથી. ફરી પ્રયાસ કરો."
         )
 
     return data
 
 
-# ============================================================
-# PREMIUM HERO BANNER
-# ============================================================
+# ---------------------------------------------------------
+# NOTEBOOK MARKDOWN EXPORT
+# ---------------------------------------------------------
 
-def _render_concept_hero():
+def _notebook_md(book):
 
-    st.markdown("""
-    <style>
+    lines = [
+        f"# {book.get('title', 'Chapter Notebook')}",
+        book.get("intro", ""),
+    ]
 
-    .cm-hero {
-        position: relative;
-        overflow: hidden;
-        padding: 34px 32px;
-        min-height: 255px;
-        border-radius: 22px;
-        margin-bottom: 22px;
+    for sec in book.get("sections", []):
 
-        border: 1px solid rgba(196,181,253,0.25);
+        lines += [
+            f"## {sec.get('topic', 'Topic')}",
+            sec.get("explanation", ""),
+        ]
 
-        background:
-            radial-gradient(
-                circle at 88% 15%,
-                rgba(124,58,237,0.48),
-                transparent 32%
-            ),
-            radial-gradient(
-                circle at 65% 100%,
-                rgba(79,70,229,0.22),
-                transparent 38%
-            ),
-            linear-gradient(
-                110deg,
-                #09091F 0%,
-                #15113B 43%,
-                #302071 75%,
-                #43218B 100%
-            );
+        fields = [
+            ("key_points", "Key points"),
+            ("formula_or_terms", "Formula / Terms"),
+            ("quick_recall", "Quick recall"),
+            ("practice_questions", "Practice"),
+        ]
 
-        box-shadow: 0 14px 38px rgba(15,10,55,0.25);
-    }
+        for field, label in fields:
 
-    .cm-hero::before {
-        content: "";
-        position: absolute;
-        inset: 0;
+            lines.append(f"### {label}")
 
-        background-image: radial-gradient(
-            rgba(255,255,255,0.18) 1px,
-            transparent 1px
-        );
+            for item in sec.get(field, []):
+                lines.append(f"- {item}")
 
-        background-size: 23px 23px;
-        opacity: 0.22;
-        pointer-events: none;
-    }
+        lines.append(
+            f"**Worked example:** {sec.get('worked_example', '')}"
+        )
 
-    .cm-orbit {
-        position: absolute;
-        width: 205px;
-        height: 205px;
+        lines.append(
+            f"**Common mistake:** {sec.get('common_mistake', '')}"
+        )
 
-        right: 8%;
-        top: 50%;
-        transform: translateY(-50%);
+    lines += [
+        "## Summary",
+        book.get("chapter_summary", ""),
+        "## Revision Checklist",
+    ]
 
-        border: 1px solid rgba(196,181,253,0.25);
-        border-radius: 50%;
+    for item in book.get("revision_checklist", []):
+        lines.append(f"- [ ] {item}")
 
-        box-shadow:
-            0 0 0 25px rgba(196,181,253,0.035),
-            0 0 0 55px rgba(196,181,253,0.025);
-
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        pointer-events: none;
-    }
-
-    .cm-orbit-inner {
-        width: 135px;
-        height: 135px;
-        border-radius: 50%;
-        border: 1px solid rgba(196,181,253,0.3);
-
-        display: flex;
-        align-items: center;
-        justify-content: center;
-
-        background: radial-gradient(
-            circle,
-            rgba(124,58,237,0.25),
-            transparent 70%
-        );
-    }
-
-    .cm-orbit-center {
-        width: 82px;
-        height: 82px;
-        border-radius: 50%;
-
-        display: flex;
-        align-items: center;
-        justify-content: center;
-
-        color: white;
-        font-size: 36px;
-
-        background: linear-gradient(
-            135deg,
-            #312E81,
-            #7C3AED
-        );
-
-        border: 2px solid rgba(196,181,253,0.5);
-        box-shadow: 0 0 25px rgba(139,92,246,0.6);
-    }
-
-    .cm-light {
-        position: absolute;
-        width: 11px;
-        height: 11px;
-        border-radius: 50%;
-        pointer-events: none;
-    }
-
-    .cm-light-one {
-        background: #14B8A6;
-        right: 29%;
-        top: 48%;
-        box-shadow: 0 0 14px #14B8A6;
-    }
-
-    .cm-light-two {
-        background: #C4B5FD;
-        right: 5%;
-        top: 39%;
-        box-shadow: 0 0 14px #C4B5FD;
-    }
-
-    .cm-hero-content {
-        position: relative;
-        z-index: 2;
-        max-width: 720px;
-    }
-
-    .cm-kicker {
-        display: inline-block;
-        padding: 9px 16px;
-        border-radius: 30px;
-
-        color: #E0D7FF;
-        background: rgba(196,181,253,0.10);
-        border: 1px solid rgba(196,181,253,0.25);
-
-        font-size: 11px;
-        font-weight: 800;
-        letter-spacing: 1.7px;
-        margin-bottom: 15px;
-    }
-
-    .cm-hero h1 {
-        color: #FFFFFF !important;
-        font-size: clamp(26px, 3.2vw, 39px);
-        font-weight: 850;
-        letter-spacing: -1.2px;
-        margin: 0 0 12px 0;
-    }
-
-    .cm-highlight {
-        margin: 12px 0;
-        font-size: 19px;
-        font-weight: 800;
-        letter-spacing: 0.5px;
-    }
-
-    .cm-highlight span:nth-child(1) {
-        color: #A5B4FC;
-    }
-
-    .cm-highlight span:nth-child(2) {
-        color: #C4B5FD;
-    }
-
-    .cm-highlight span:nth-child(3) {
-        color: #5EEAD4;
-    }
-
-    .cm-hero p {
-        color: #D4D1ED !important;
-        font-size: 15px;
-        line-height: 1.8;
-        margin: 0;
-        max-width: 650px;
-    }
-
-    @media(max-width:700px) {
-        .cm-hero {
-            padding: 24px 20px;
-            min-height: 220px;
-        }
-
-        .cm-orbit {
-            right: -110px;
-            opacity: 0.35;
-        }
-
-        .cm-hero-content {
-            max-width: 100%;
-        }
-    }
-
-    </style>
-
-    <div class="cm-hero">
-
-        <div class="cm-hero-content">
-
-            <div class="cm-kicker">
-                ✦ YOUR PERSONAL KNOWLEDGE UNIVERSE
-            </div>
-
-            <h1>🧠 AI Concept Mapper</h1>
-
-            <div class="cm-highlight">
-                <span>Explore</span> ·
-                <span>Connect</span> ·
-                <span>Understand</span>
-            </div>
-
-            <p>
-                Transform complex chapters into connected visual concepts,
-                understand important relationships and create your own
-                personalized AI-powered study notebook.
-            </p>
-
-        </div>
-
-        <div class="cm-orbit">
-            <div class="cm-orbit-inner">
-                <div class="cm-orbit-center">✦</div>
-            </div>
-        </div>
-
-        <div class="cm-light cm-light-one"></div>
-        <div class="cm-light cm-light-two"></div>
-
-    </div>
-    """, unsafe_allow_html=True)
+    return "\n\n".join(lines)
 
 
-# ============================================================
+# ---------------------------------------------------------
 # MAIN CONCEPT MAPPER
-# ============================================================
+# ---------------------------------------------------------
 
 def render_concept_mapper(
     st,
@@ -504,273 +295,349 @@ def render_concept_mapper(
     topic_fn,
     profile_fn=None,
     default_language="English",
-    event_logger=None
+    event_logger=None,
+    supabase_client=None,
 ):
+    """
+    Compatible with the app.py function call:
 
-    # HERO BANNER
-    _render_concept_hero()
+    render_concept_mapper(
+        st,
+        user,
+        _concept_chapters,
+        _concept_topics,
+        _concept_profile,
+        default_language=...,
+        event_logger=...,
+        supabase_client=...
+    )
+
+    event_logger and supabase_client are optional.
+    """
+
+    st.markdown(
+        """
+        <style>
+
+        .cm-hero {
+            background:
+                radial-gradient(
+                    circle at 85% 20%,
+                    rgba(79,70,229,0.38),
+                    transparent 35%
+                ),
+                linear-gradient(
+                    120deg,
+                    #080D27 0%,
+                    #142B59 48%,
+                    #34216D 100%
+                );
+
+            border: 1px solid rgba(147,197,253,0.22);
+            border-radius: 22px;
+            padding: 30px 28px;
+            margin-bottom: 22px;
+            color: white;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .cm-hero h1 {
+            color: white;
+            font-size: 30px;
+            font-weight: 850;
+            margin-bottom: 9px;
+        }
+
+        .cm-hero p {
+            color: #D9E7FF;
+            font-size: 15px;
+            margin-bottom: 0;
+        }
+
+        .cm-pill {
+            display: inline-block;
+            background: rgba(96,165,250,0.18);
+            border: 1px solid rgba(147,197,253,0.35);
+            color: #C7E5FF;
+            border-radius: 30px;
+            padding: 6px 13px;
+            font-size: 12px;
+            font-weight: 700;
+            margin-bottom: 13px;
+        }
+
+        .cm-hero-glow {
+            position: absolute;
+            width: 190px;
+            height: 190px;
+            right: 35px;
+            top: -65px;
+            border-radius: 50%;
+            background: rgba(59,130,246,0.20);
+            filter: blur(35px);
+            pointer-events: none;
+        }
+
+        </style>
+
+        <div class="cm-hero">
+            <div class="cm-hero-glow"></div>
+            <div class="cm-pill">
+                SMART LEARNING · AI POWERED
+            </div>
+            <h1>AI Concept Mapper</h1>
+            <p>
+                Understand concepts, discover connections
+                and build your personalized chapter notebook.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     st.caption(
         "Class → Subject → Chapter → Language → "
         "Personalized Concept Map + Notebook"
     )
 
+    # -----------------------------------------------------
+    # STUDENT CLASS
+    # -----------------------------------------------------
+
     grade = user.get("grade") or "Class 9"
 
     if grade == "Not applicable":
+
         st.warning(
-            "A student class must be selected in the profile "
-            "to use the Concept Mapper."
+            "Concept Mapper માટે વિદ્યાર્થીનું ધોરણ "
+            "profile માં પસંદ હોવું જરૂરી છે."
         )
+
         return
 
-    # --------------------------------------------------------
-    # LANGUAGE SELECTION
-    # --------------------------------------------------------
+    # -----------------------------------------------------
+    # LANGUAGE
+    # -----------------------------------------------------
 
-    language_options = [
-        "English",
-        "ગુજરાતી",
-        "हिन्दी"
-    ]
-
-    if default_language not in language_options:
+    if default_language not in LANG_OPTIONS:
         default_language = "English"
 
+    if "cm_lang" not in st.session_state:
+        st.session_state["cm_lang"] = default_language
+
     lang = st.selectbox(
-        "🌐 Select Your Learning Language",
-        options=language_options,
-        index=language_options.index(default_language),
-        key="cm_learning_language"
+        "🌐 Learning Language",
+        LANG_OPTIONS,
+        key="cm_lang",
     )
 
-    st.caption(
-        f"Your selected learning language: {lang}"
-    )
-
-    # --------------------------------------------------------
-    # CURRICULUM SELECTION
-    # --------------------------------------------------------
-
-    board = st.selectbox(
-        "Curriculum / Board",
-        ["GSEB / GCERT", "NCERT / CBSE"],
-        key="cm_board"
-    )
+    # -----------------------------------------------------
+    # SUBJECTS
+    # -----------------------------------------------------
 
     subjects_by_class = {
 
         "Class 6": [
-            "Mathematics", "Science", "Social Science",
-            "English", "Gujarati", "Hindi", "Sanskrit"
+            "Mathematics",
+            "Science",
+            "Social Science",
+            "English",
+            "Gujarati",
+            "Hindi",
         ],
 
         "Class 7": [
-            "Mathematics", "Science", "Social Science",
-            "English", "Gujarati", "Hindi", "Sanskrit"
+            "Mathematics",
+            "Science",
+            "Social Science",
+            "English",
+            "Gujarati",
+            "Hindi",
         ],
 
         "Class 8": [
-            "Mathematics", "Science", "Social Science",
-            "English", "Gujarati", "Hindi", "Sanskrit"
+            "Mathematics",
+            "Science",
+            "Social Science",
+            "English",
+            "Gujarati",
+            "Hindi",
         ],
 
         "Class 9": [
-            "Mathematics", "Science", "Social Science",
-            "English", "Gujarati", "Hindi", "Sanskrit"
+            "Mathematics",
+            "Science",
+            "Social Science",
+            "English",
+            "Gujarati",
+            "Hindi",
         ],
 
         "Class 10": [
-            "Mathematics", "Science", "Social Science",
-            "English", "Gujarati", "Hindi", "Sanskrit"
+            "Mathematics",
+            "Science",
+            "Social Science",
+            "English",
+            "Gujarati",
+            "Hindi",
         ],
 
         "Class 11": [
-            "Physics", "Chemistry", "Mathematics",
-            "Biology", "English", "Gujarati",
-            "Accountancy", "Economics", "Statistics",
-            "Business Studies", "Computer Science"
+            "Physics",
+            "Chemistry",
+            "Mathematics",
+            "Biology",
+            "English",
         ],
 
         "Class 12": [
-            "Physics", "Chemistry", "Mathematics",
-            "Biology", "English", "Gujarati",
-            "Accountancy", "Economics", "Statistics",
-            "Business Studies", "Computer Science"
-        ]
+            "Physics",
+            "Chemistry",
+            "Mathematics",
+            "Biology",
+            "English",
+        ],
     }
 
-    subjects = subjects_by_class.get(grade, [])
-
-    if not subjects:
-        st.warning(
-            "Choose a Class 6–12 student account to use the Concept Mapper."
-        )
-        return
-
-    subject = st.selectbox(
-        "Choose subject",
-        subjects,
-        key="cm_subject"
+    subjects = subjects_by_class.get(
+        grade,
+        ["Mathematics", "Science", "English"],
     )
 
-    edition = "2026-27"
+    subject = st.selectbox(
+        "📚 Choose Subject",
+        subjects,
+        key="cm_subject",
+    )
 
-    if "GSEB" in board:
+    edition = "2025-26"
 
-        st.caption(
-            "Curriculum reference: Gujarat State School Textbook Board. "
-            "Confirm chapter titles with the current school textbook."
-        )
-
-        st.markdown(
-            "[Official Gujarat textbook portal](https://gsbstb.online/)"
-        )
-
-    else:
-
-        st.caption(
-            "Curriculum reference: NCERT. "
-            "Confirm chapter titles with the current school textbook."
-        )
-
-        st.markdown(
-            "[Official NCERT textbook portal](https://ncert.nic.in/textbook.php)"
-        )
-
-    # --------------------------------------------------------
-    # CHAPTER LIST
-    # --------------------------------------------------------
+    # -----------------------------------------------------
+    # LOAD CHAPTERS
+    # -----------------------------------------------------
 
     if st.button(
-        "Load complete chapter list",
+        "📖 Load Complete Chapter List",
         type="primary",
-        key="cm_load_chapters"
+        key="cm_load_chapters",
     ):
 
         try:
 
-            with st.spinner("Loading curriculum chapters..."):
+            with st.spinner("Curriculum chapters loading..."):
 
                 chapters = chapter_fn(
                     grade,
                     subject,
                     edition=edition,
-                    board=board
                 )
 
-                st.session_state["cm_chapters"] = chapters
-
-                st.session_state["cm_chapter_context"] = (
-                    f"{grade}|{board}|{subject}|{edition}"
-                )
+                st.session_state["cm_chapters"] = chapters or []
 
                 st.session_state.pop("cm_topics", None)
-                st.session_state.pop("cm_topic_context", None)
+                st.session_state.pop("cm_map_result", None)
+                st.session_state.pop("cm_notebook_result", None)
 
         except Exception as exc:
+
             st.error(f"Chapter loading error: {exc}")
+            return
 
     chapters = st.session_state.get("cm_chapters", [])
 
-    if (
-        st.session_state.get("cm_chapter_context")
-        != f"{grade}|{board}|{subject}|{edition}"
-    ):
-        chapters = []
-
     if not chapters:
-        st.info("First load the chapter list.")
+
+        st.info("પહેલા Chapter List Load કરો.")
         return
 
+    # -----------------------------------------------------
+    # SELECT CHAPTER
+    # -----------------------------------------------------
+
     chapter = st.selectbox(
-        "Choose chapter",
+        "📘 Choose Chapter",
         chapters,
-        key="cm_chapter"
+        key="cm_chapter",
     )
 
-    # --------------------------------------------------------
-    # TOPIC LOADING
-    # --------------------------------------------------------
+    # -----------------------------------------------------
+    # LOAD TOPICS
+    # -----------------------------------------------------
 
     if st.button(
-        "Load chapter topics",
-        key="cm_load_topics"
+        "Load Chapter Topics",
+        key="cm_load_topics",
     ):
 
         try:
 
-            with st.spinner("Loading chapter topics..."):
+            with st.spinner("Chapter topics loading..."):
 
-                st.session_state["cm_topics"] = topic_fn(
+                topics = topic_fn(
                     grade,
                     subject,
                     chapter,
                     edition=edition,
-                    board=board
                 )
 
-                st.session_state["cm_topic_context"] = (
-                    f"{grade}|{board}|{subject}|{chapter}|{edition}"
-                )
+                st.session_state["cm_topics"] = topics or []
+
+                st.session_state.pop("cm_map_result", None)
+                st.session_state.pop("cm_notebook_result", None)
 
         except Exception as exc:
+
             st.error(f"Topic loading error: {exc}")
+            return
 
     topics = st.session_state.get("cm_topics", [])
 
-    if (
-        st.session_state.get("cm_topic_context")
-        != f"{grade}|{board}|{subject}|{chapter}|{edition}"
-    ):
-        topics = []
-
     if not topics:
-        st.info("Select a chapter and load its topics.")
-        return
 
-    st.markdown("**Chapter Topics**")
-    st.write(" · ".join(topics))
-
-    # --------------------------------------------------------
-    # PERSONALIZED LEARNING PROFILE
-    # --------------------------------------------------------
-
-    try:
-
-        profile = (
-            profile_fn(user.get("id"))
-            if profile_fn else {}
+        st.info(
+            "Chapter પસંદ કર્યા પછી Load Chapter Topics પર ક્લિક કરો."
         )
 
-        if not isinstance(profile, dict):
+        return
+
+    st.markdown("### Chapter Topics")
+
+    st.write(" · ".join(topics))
+
+    # -----------------------------------------------------
+    # STUDENT PROFILE
+    # -----------------------------------------------------
+
+    profile = {}
+
+    if profile_fn:
+
+        try:
+            profile = profile_fn(user.get("id")) or {}
+
+        except Exception:
             profile = {}
 
-    except Exception:
-        profile = {}
-
-    # --------------------------------------------------------
-    # UNIQUE GENERATION KEY
-    # --------------------------------------------------------
-
-    key = (
-        f"{user.get('id')}|{grade}|{board}|"
-        f"{subject}|{chapter}|{lang}"
-    )
-
-    # --------------------------------------------------------
+    # -----------------------------------------------------
     # GENERATE CONCEPT MAP
-    # --------------------------------------------------------
+    # -----------------------------------------------------
+
+    st.divider()
+
+    st.markdown("### 🧠 Personalized Concept Map")
 
     if st.button(
-        "✨ Generate My Personalized Concept Map",
+        "✨ Generate My Concept Map",
         type="primary",
-        key="cm_generate"
+        key="cm_generate",
     ):
 
         try:
 
-            with st.spinner("Creating your personalized concept map..."):
+            with st.spinner(
+                "તમારા Concepts Map થઈ રહ્યા છે..."
+            ):
 
                 result = make_concept_map(
                     grade,
@@ -778,36 +645,34 @@ def render_concept_mapper(
                     chapter,
                     lang,
                     topics,
-                    profile
+                    profile,
                 )
 
                 st.session_state["cm_map_result"] = result
-                st.session_state["cm_map_key"] = key
 
-                if event_logger:
-
-                    event_logger(
-                        "concept_map_generated",
-                        subject,
-                        chapter,
-                        (
-                            f"Language: {lang}; nodes: "
-                            f"{len(result.get('nodes', []))}"
-                        )
-                    )
+                st.session_state["cm_map_key"] = (
+                    f"{user.get('id')}|{grade}|"
+                    f"{subject}|{chapter}|{lang}"
+                )
 
         except Exception as exc:
-            st.error(f"Concept map error: {exc}")
 
-    # --------------------------------------------------------
+            st.error(f"Concept Map Error: {exc}")
+
+    # -----------------------------------------------------
     # DISPLAY CONCEPT MAP
-    # --------------------------------------------------------
+    # -----------------------------------------------------
 
     data = st.session_state.get("cm_map_result")
 
+    current_key = (
+        f"{user.get('id')}|{grade}|"
+        f"{subject}|{chapter}|{lang}"
+    )
+
     if (
         data
-        and st.session_state.get("cm_map_key") == key
+        and st.session_state.get("cm_map_key") == current_key
     ):
 
         st.subheader(
@@ -821,78 +686,63 @@ def render_concept_mapper(
         graph = [
             "digraph ConceptMap {",
 
-            'graph [bgcolor="transparent", rankdir=TB, nodesep="0.45", ranksep="0.65"];',
+            'graph [bgcolor="transparent", '
+            'rankdir=TB, nodesep="0.45", ranksep="0.65"];',
 
-            'node [shape=box, style="rounded,filled", fillcolor="#10233B", color="#36D9C5", fontcolor="white", fontname="Arial", margin="0.18,0.12"];',
+            'node [shape=box, style="rounded,filled", '
+            'fillcolor="#10233B", color="#36D9C5", '
+            'fontcolor="white", fontname="Arial", '
+            'margin="0.18,0.12"];',
 
-            'edge [color="#168DFF", fontcolor="#9B7BFF", fontname="Arial"];'
+            'edge [color="#168DFF", fontcolor="#9B7BFF", '
+            'fontname="Arial"];',
         ]
 
-        node_ids = set()
+        for node in data.get("nodes", []):
 
-        for index, node in enumerate(data.get("nodes", []), 1):
-
-            raw_id = str(
-                node.get("id", f"node_{index}")
-            )
-
-            nid = re.sub(
-                r"[^A-Za-z0-9_]",
-                "_",
-                raw_id
-            ) or f"node_{index}"
-
-            if nid in node_ids:
-                nid = f"{nid}_{index}"
-
-            node_ids.add(nid)
-            node["_safe_id"] = nid
+            nid = str(
+                node.get("id", node.get("title", "node"))
+            ).replace('"', "'")
 
             title = str(
                 node.get("title", nid)
-            )
+            ).replace('"', "'")
 
             graph.append(
-                f"{json.dumps(nid)} "
-                f"[label={json.dumps(title, ensure_ascii=False)}];"
+                f'"{nid}" [label="{title}"];'
             )
-
-        raw_to_safe = {
-            str(n.get("id", f"node_{i}")): n.get("_safe_id")
-            for i, n in enumerate(data.get("nodes", []), 1)
-        }
 
         for edge in data.get("connections", []):
 
-            a = raw_to_safe.get(
-                str(edge.get("from", ""))
+            a = str(
+                edge.get("from", "")
+            ).replace('"', "'")
+
+            b = str(
+                edge.get("to", "")
+            ).replace('"', "'")
+
+            label = str(
+                edge.get("label", "")
+            ).replace('"', "'")
+
+            graph.append(
+                f'"{a}" -> "{b}" [label="{label}"];'
             )
-
-            b = raw_to_safe.get(
-                str(edge.get("to", ""))
-            )
-
-            if a and b:
-
-                label = str(
-                    edge.get("label", "")
-                )
-
-                graph.append(
-                    f"{json.dumps(a)} -> {json.dumps(b)} "
-                    f"[label={json.dumps(label, ensure_ascii=False)}];"
-                )
 
         graph.append("}")
 
         st.graphviz_chart(
             "\n".join(graph),
-            use_container_width=True
+            use_container_width=True,
         )
 
-        # CONCEPT DETAILS
+        st.markdown("### Concept Explanations")
 
-        for i, node in enumerate(data.get("nodes", []), 1):
+        for i, node in enumerate(
+            data.get("nodes", []),
+            1,
+        ):
 
             with st.expander(
                 f"{i}. {node.get('title', 'Concept')} · "
@@ -904,45 +754,51 @@ def render_concept_mapper(
                 )
 
                 if node.get("formula"):
+
                     st.markdown(
-                        f"**Formula / Key terms:** {node['formula']}"
+                        f"**Formula / Key Terms:** "
+                        f"{node['formula']}"
                     )
 
                 if node.get("prerequisite"):
+
                     st.markdown(
-                        f"**Prerequisite:** {node['prerequisite']}"
+                        f"**Prerequisite:** "
+                        f"{node['prerequisite']}"
                     )
 
                 if node.get("example"):
+
                     st.markdown(
-                        f"**Example:** {node['example']}"
+                        f"**Example:** "
+                        f"{node['example']}"
                     )
 
                 if node.get("practice"):
+
                     st.markdown(
-                        f"**Try this:** {node['practice']}"
+                        f"**Try This:** "
+                        f"{node['practice']}"
                     )
 
-    # ========================================================
-    # AI CHAPTER NOTEBOOK
-    # ========================================================
+    # -----------------------------------------------------
+    # CHAPTER NOTEBOOK
+    # -----------------------------------------------------
 
     st.divider()
 
-    st.markdown("### 📒 AI Chapter Notebook")
-
-    st.caption(
-        f"Your notebook will be generated in {lang}."
-    )
+    st.markdown("### 📒 Chapter Notebook")
 
     if st.button(
-        "✨ Create Complete Chapter Notebook",
-        key="cm_make_notebook"
+        "📝 Create Complete Chapter Notebook",
+        key="cm_make_notebook",
     ):
 
         try:
 
-            with st.spinner("Preparing your study notebook..."):
+            with st.spinner(
+                "તમારી Chapter Notebook તૈયાર થઈ રહી છે..."
+            ):
 
                 book = make_notebook(
                     grade,
@@ -950,36 +806,21 @@ def render_concept_mapper(
                     chapter,
                     lang,
                     topics,
-                    profile
+                    profile,
                 )
 
                 st.session_state["cm_notebook_result"] = book
-                st.session_state["cm_notebook_key"] = key
-
-                if event_logger:
-
-                    event_logger(
-                        "chapter_notebook_generated",
-                        subject,
-                        chapter,
-                        (
-                            f"Language: {lang}; sections: "
-                            f"{len(book.get('sections', []))}"
-                        )
-                    )
+                st.session_state["cm_notebook_key"] = current_key
 
         except Exception as exc:
-            st.error(f"Notebook error: {exc}")
+
+            st.error(f"Notebook Error: {exc}")
 
     book = st.session_state.get("cm_notebook_result")
 
-    # --------------------------------------------------------
-    # DISPLAY NOTEBOOK
-    # --------------------------------------------------------
-
     if (
         book
-        and st.session_state.get("cm_notebook_key") == key
+        and st.session_state.get("cm_notebook_key") == current_key
     ):
 
         st.subheader(
@@ -990,32 +831,37 @@ def render_concept_mapper(
             book.get("intro", "")
         )
 
-        for i, sec in enumerate(book.get("sections", []), 1):
+        for i, sec in enumerate(
+            book.get("sections", []),
+            1,
+        ):
 
             with st.expander(
                 f"Page {i} · {sec.get('topic', 'Topic')}",
-                expanded=(i == 1)
+                expanded=(i == 1),
             ):
 
                 st.write(
                     sec.get("explanation", "")
                 )
 
-                for label, field in [
+                fields = [
                     ("Key Points", "key_points"),
                     ("Formula / Terms", "formula_or_terms"),
                     ("Quick Recall", "quick_recall"),
-                    ("Practice Questions", "practice_questions")
-                ]:
+                    ("Practice", "practice_questions"),
+                ]
 
-                    vals = sec.get(field, [])
+                for label, field in fields:
 
-                    if vals:
+                    values = sec.get(field, [])
+
+                    if values:
 
                         st.markdown(f"**{label}**")
 
-                        for val in vals:
-                            st.markdown(f"- {val}")
+                        for value in values:
+                            st.markdown(f"- {value}")
 
                 if sec.get("worked_example"):
 
@@ -1039,70 +885,12 @@ def render_concept_mapper(
         st.markdown("### Revision Checklist")
 
         for item in book.get("revision_checklist", []):
-            st.markdown(f"- [ ] {item}")
 
-        # MARKDOWN DOWNLOAD
+            st.markdown(f"- [ ] {item}")
 
         st.download_button(
             "⬇️ Download Notebook (Markdown)",
             _notebook_md(book).encode("utf-8"),
-            file_name="AB_School_Loop_AI_Chapter_Notes.md",
-            mime="text/markdown"
+            file_name="chapter_notebook.md",
+            mime="text/markdown",
         )
-
-
-# ============================================================
-# NOTEBOOK MARKDOWN EXPORT
-# ============================================================
-
-def _notebook_md(book):
-
-    lines = [
-        f"# {book.get('title', 'Chapter Notebook')}",
-        book.get("intro", "")
-    ]
-
-    for sec in book.get("sections", []):
-
-        lines += [
-            f"## {sec.get('topic', 'Topic')}",
-            sec.get("explanation", "")
-        ]
-
-        for field, label in [
-            ("key_points", "Key Points"),
-            ("formula_or_terms", "Formula / Terms"),
-            ("quick_recall", "Quick Recall"),
-            ("practice_questions", "Practice Questions")
-        ]:
-
-            lines += [
-                f"### {label}"
-            ] + [
-                f"- {x}"
-                for x in sec.get(field, [])
-            ]
-
-        lines += [
-            f"**Worked Example:** "
-            f"{sec.get('worked_example', '')}",
-
-            f"**Common Mistake:** "
-            f"{sec.get('common_mistake', '')}"
-        ]
-
-    lines += [
-        "## Chapter Summary",
-        book.get("chapter_summary", "")
-    ]
-
-    lines += [
-        "## Revision Checklist"
-    ]
-
-    lines += [
-        f"- [ ] {x}"
-        for x in book.get("revision_checklist", [])
-    ]
-
-    return "\n\n".join(lines)
