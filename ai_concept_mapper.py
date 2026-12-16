@@ -227,12 +227,96 @@ def _load_concept_map_from_cloud(supabase_client, student_id, map_key):
 
 
 def render_concept_mapper(st, user, chapter_fn, topic_fn, profile_fn=None, default_language="English", event_logger=None, supabase_client=None):
-    st.markdown("## 🧠 AI Concept Mapper")
-    st.caption("Class → Subject → Chapter → Language → Personalized Concept Map + Notebook")
     grade = user.get("grade") or "Class 9"
     if grade == "Not applicable":
         st.warning("Concept Mapper માટે વિદ્યાર્થીનું ધોરણ profile માં પસંદ હોવું જરૂરી છે.")
         return
+    # Hero banner uses the same deep navy-to-violet palette as the main AB School dashboard.
+    st.markdown(
+        """
+        <style>
+        .cm-hero {
+            position: relative;
+            overflow: hidden;
+            padding: 30px 32px 28px;
+            min-height: 190px;
+            border-radius: 22px;
+            border: 1px solid rgba(190, 170, 255, .24);
+            background:
+                radial-gradient(circle at 86% 18%, rgba(111, 54, 205, .48), transparent 34%),
+                radial-gradient(circle at 70% 105%, rgba(65, 42, 145, .34), transparent 42%),
+                linear-gradient(112deg, #0B0B22 0%, #17133D 48%, #352078 100%);
+            box-shadow: 0 14px 38px rgba(20, 12, 60, .20);
+            color: #F8F7FF;
+            margin: 0 0 18px 0;
+        }
+        .cm-hero:after {
+            content: "";
+            position: absolute;
+            width: 235px;
+            height: 235px;
+            right: 7%;
+            top: -115px;
+            border: 1px solid rgba(203, 186, 255, .17);
+            border-radius: 50%;
+            box-shadow: 0 0 0 26px rgba(203,186,255,.025), 0 0 0 54px rgba(203,186,255,.02);
+            pointer-events: none;
+        }
+        .cm-hero-kicker {
+            display: inline-block;
+            padding: 7px 13px;
+            border: 1px solid rgba(220, 210, 255, .24);
+            border-radius: 999px;
+            background: rgba(255,255,255,.07);
+            color: #DDD4FF;
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: 1.35px;
+            margin-bottom: 15px;
+        }
+        .cm-hero h1 {
+            position: relative;
+            z-index: 1;
+            color: #FFFFFF !important;
+            font-size: clamp(27px, 3.5vw, 40px);
+            line-height: 1.15;
+            font-weight: 850;
+            letter-spacing: -.8px;
+            margin: 0 0 10px 0;
+        }
+        .cm-hero-line {
+            color: #B9B8FF;
+            font-size: 18px;
+            font-weight: 800;
+            margin-bottom: 7px;
+        }
+        .cm-hero-line span {
+            background: linear-gradient(90deg, #B9B8FF, #D6B8FF, #55E2D0);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+        }
+        .cm-hero-desc {
+            color: #D8D6EA;
+            font-size: 14px;
+            line-height: 1.65;
+            max-width: 720px;
+            margin: 0;
+        }
+        @media (max-width: 640px) {
+            .cm-hero { padding: 23px 20px; min-height: 0; border-radius: 17px; }
+            .cm-hero-desc { font-size: 13px; }
+        }
+        </style>
+        <section class="cm-hero">
+            <div class="cm-hero-kicker">✦ YOUR PERSONAL LEARNING UNIVERSE</div>
+            <h1>🧠 AI Concept Mapper</h1>
+            <div class="cm-hero-line">Understand <span>· Connect · Master</span></div>
+            <p class="cm-hero-desc">Turn every chapter into a clear visual learning map and a detailed study notebook.</p>
+        </section>
+        """,
+        unsafe_allow_html=True,
+    )
     lang = default_language if default_language in ("English", "ગુજરાતી", "हिन्दी") else "English"
     st.caption(f"Learning language: {lang} · Set it from the website language selector.")
     board = st.selectbox("Curriculum / Board", ["GSEB / NCERT", "NCERT / CBSE"], key="cm_board")
